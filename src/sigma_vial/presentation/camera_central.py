@@ -313,8 +313,16 @@ class CameraCentral(QDialog):
         )
 
     def closeEvent(self, event):
+        self.timer.stop()
         for access in tuple(self.active):
-            self.stop(access)
+            self.active.discard(access)
+            stream = self.streams.get(self.urls.get(access))
+            if stream:
+                stream.stopping.set()
+        for stream in self.streams.values():
+            if hasattr(stream, "wait") and stream.isRunning():
+                stream.wait(3000)
+        self.streams.clear()
         super().closeEvent(event)
 
     def idle(self, access):
@@ -540,11 +548,13 @@ class CameraCentral(QDialog):
         stream = self.streams.get(self.urls.get(access))
         if stream:
             stream.stopping.set()
+        if not self.active:
+            self.timer.stop()
         self.idle(access)
 
     def refresh(self):
         for url, stream in list(self.streams.items()):
-            if stream.stopping.is_set() and not stream.is_alive():
+            if stream.stopping.is_set() and not stream.isRunning():
                 del self.streams[url]
         for access in tuple(self.active):
             url = self.urls[access]
@@ -555,7 +565,7 @@ class CameraCentral(QDialog):
                 stream.start()
             if stream.stopping.is_set():
                 continue
-            if not stream.is_alive() or monotonic() - stream.last_received > 5:
+            if not stream.isRunning() or monotonic() - stream.last_received > 5:
                 self.stop(access)
                 panel.status("Sin señal", "Reintentar")
                 panel.state.setToolTip(stream.error)

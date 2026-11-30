@@ -2,16 +2,19 @@
 
 from dataclasses import replace
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Event, Lock
 from time import monotonic
+
+from PySide6.QtCore import QThread
 
 from sigma_vial.infrastructure.image_vision import ImageFrame, YoloXDetector, read_next_frame
 from sigma_vial.infrastructure.usb_camera import camera_jpegs, com_port
 
 
-class LiveStream(Thread):
+class LiveStream(QThread):
     def __init__(self, url):
-        super().__init__(name="sigma-camera")
+        super().__init__()
+        self.setObjectName(f"sigma-camera-{url}")
         self.url = url
         self.stopping = Event()
         self.lock = Lock()
@@ -27,6 +30,9 @@ class LiveStream(Thread):
         with self.lock:
             frame, self.latest = self.latest, None
             return frame
+
+    def is_alive(self):
+        return self.isRunning()
 
     def run(self):
         capture = None
