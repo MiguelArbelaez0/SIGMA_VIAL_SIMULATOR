@@ -18,6 +18,29 @@ void endFastFrame() {
 }
 #endif
 bool cameraReady = false;
+camera_config_t cameraConfig{};
+uint8_t failedFrames = 0;
+uint32_t nextCameraRetry = 0;
+
+bool initializeCamera() {
+    esp_err_t err = esp_camera_init(&cameraConfig);
+    if (err != ESP_OK && cameraConfig.frame_size != FRAMESIZE_QVGA) {
+        esp_camera_deinit();
+        cameraConfig.frame_size = FRAMESIZE_QVGA;
+        cameraConfig.jpeg_quality = 12;
+        cameraConfig.fb_count = 1;
+        err = esp_camera_init(&cameraConfig);
+    }
+    cameraReady = err == ESP_OK;
+    if (!cameraReady) {
+        Serial.printf("ERROR camara: %s\n", esp_err_to_name(err));
+        nextCameraRetry = millis() + 3000;
+        return false;
+    }
+    failedFrames = 0;
+    return true;
+}
+
 #ifndef SIGMA_CAMARA_USB
 #include <WiFi.h>
 #include <esp_http_server.h>
@@ -61,45 +84,39 @@ void setup() {
 #else
     Serial.begin(115200);
 #endif
-    camera_config_t c{};
-    c.ledc_channel = LEDC_CHANNEL_0;
-    c.ledc_timer = LEDC_TIMER_0;
+    cameraConfig.ledc_channel = LEDC_CHANNEL_0;
+    cameraConfig.ledc_timer = LEDC_TIMER_0;
     // Freenove ESP32-WROVER-DEV, camera header (WROVER-KIT mapping).
-    c.pin_pwdn = -1;
-    c.pin_reset = -1;
-    c.pin_xclk = 21;
-    c.pin_sccb_sda = 26;
-    c.pin_sccb_scl = 27;
-    c.pin_d0 = 4;
-    c.pin_d1 = 5;
-    c.pin_d2 = 18;
-    c.pin_d3 = 19;
-    c.pin_d4 = 36;
-    c.pin_d5 = 39;
-    c.pin_d6 = 34;
-    c.pin_d7 = 35;
-    c.pin_vsync = 25;
-    c.pin_href = 23;
-    c.pin_pclk = 22;
-    c.xclk_freq_hz = 20000000;
-    c.pixel_format = PIXFORMAT_JPEG;
-    c.frame_size = FRAMESIZE_QVGA;
-    c.jpeg_quality = 12;
+    cameraConfig.pin_pwdn = -1;
+    cameraConfig.pin_reset = -1;
+    cameraConfig.pin_xclk = 21;
+    cameraConfig.pin_sccb_sda = 26;
+    cameraConfig.pin_sccb_scl = 27;
+    cameraConfig.pin_d0 = 4;
+    cameraConfig.pin_d1 = 5;
+    cameraConfig.pin_d2 = 18;
+    cameraConfig.pin_d3 = 19;
+    cameraConfig.pin_d4 = 36;
+    cameraConfig.pin_d5 = 39;
+    cameraConfig.pin_d6 = 34;
+    cameraConfig.pin_d7 = 35;
+    cameraConfig.pin_vsync = 25;
+    cameraConfig.pin_href = 23;
+    cameraConfig.pin_pclk = 22;
+    cameraConfig.xclk_freq_hz = 20000000;
+    cameraConfig.pixel_format = PIXFORMAT_JPEG;
+    cameraConfig.frame_size = FRAMESIZE_QVGA;
+    cameraConfig.jpeg_quality = 12;
 #ifdef SIGMA_CAMARA_USB
     if (psramFound()) {
-        c.frame_size = FRAMESIZE_VGA;
-        c.jpeg_quality = 10;
+        cameraConfig.frame_size = FRAMESIZE_VGA;
+        cameraConfig.jpeg_quality = 10;
     }
 #endif
-    c.fb_count = psramFound() ? 2 : 1;
-    c.fb_location = psramFound() ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
-    c.grab_mode = CAMERA_GRAB_LATEST;
-    esp_err_t err = esp_camera_init(&c);
-    if (err != ESP_OK) {
-        Serial.printf("ERROR camara: %s\n", esp_err_to_name(err));
-        return;
-    }
-    cameraReady = true;
+    cameraConfig.fb_count = psramFound() ? 2 : 1;
+    cameraConfig.fb_location = psramFound() ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
+    cameraConfig.grab_mode = CAMERA_GRAB_LATEST;
+    initializeCamera();
 #ifndef SIGMA_CAMARA_USB
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
@@ -111,6 +128,9 @@ void setup() {
 
 void loop() {
 #ifdef SIGMA_CAMARA_USB
+    if (!cameraReady && static_cast<int32_t>(millis() - nextCameraRetry) >= 0) {
+        initializeCamera();
+    }
     const int command = Serial.available() ? Serial.read() : -1;
     if (command == 'F' && !fastFrame) {
         Serial.print("SVF1");
@@ -128,7 +148,19 @@ void loop() {
                 northQueue.setGuides(points);
         }
         camera_fb_t* frame = esp_camera_fb_get();
-        if (frame) {
+        if (!frame) {
+            endFastFrame();
+            if (++failedFrames >= 2) {
+                esp_camera_deinit();
+                cameraConfig.frame_size = FRAMESIZE_QVGA;
+                cameraConfig.jpeg_quality = 12;
+                cameraConfig.fb_count = 1;
+                cameraReady = false;
+                nextCameraRetry = millis() + 500;
+                failedFrames = 0;
+            }
+        } else {
+            failedFrames = 0;
             uint32_t length = frame->len;
             const bool detect = command != 'J';
             uint8_t count = NorthQueue::unknown;
