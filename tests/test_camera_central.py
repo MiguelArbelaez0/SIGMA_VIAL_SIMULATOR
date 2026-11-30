@@ -100,6 +100,8 @@ def test_four_camera_lifecycle(qtbot, tmp_path):
         assert panels[n].state.text() == panels[w].state.text() == "Sin configurar"
         first.stalled.set()
         qtbot.waitUntil(lambda: panels[e].state.text() == "Sin señal", timeout=8000)
+        assert panels[e].connection_help.isVisible()
+        assert "no está enviando imágenes" in panels[e].connection_help.text()
         assert panels[e].video.image.isNull()
         old = panels[s].video.image.cacheKey()
         qtbot.waitUntil(lambda: panels[s].video.image.cacheKey() != old)
@@ -126,6 +128,19 @@ def test_camera_address_validation():
     for value in ("", "file:///video", "http://user:pw@localhost/stream", "http://"):
         with pytest.raises(ValueError):
             camera_url(value)
+
+
+def test_usb_timeout_explains_how_to_recover(monkeypatch):
+    from sigma_vial.infrastructure import live_stream
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(live_stream, "camera_jpegs", timeout)
+    stream = live_stream.LiveStream("COM12")
+    stream.run()
+    assert "firmware/esp32-camara" in stream.error
+    assert "suficiente energía" in stream.error
 
 
 def test_detect_four_usb_cameras_assigns_ports_by_access(monkeypatch, qtbot, tmp_path):

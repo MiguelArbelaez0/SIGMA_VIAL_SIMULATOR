@@ -34,6 +34,7 @@ QDialog#cameraCentral { background: #101d2c; }
 QFrame#cameraPanel { background: #203247; border: 1px solid #64788d; border-radius: 8px; }
 QLabel#cameraTitle { color: #ffffff; font-size: 18px; font-weight: 700; }
 QLabel#cameraState { color: #dbe9f6; font-size: 14px; font-weight: 600; }
+QLabel#cameraConnectionHelp { color: #ffe2a8; font-size: 12px; }
 QCheckBox, QLabel#northHelp { color: #edf6ff; }
 QPushButton, QToolButton {
     color: #142b44; background: #f4f7fb; border: 2px solid #acbbcc;
@@ -155,6 +156,10 @@ class CameraPanel(QFrame):
         self.state.setObjectName("cameraState")
         self.connect_button = QPushButton()
         self.connect_button.clicked.connect(lambda: central.toggle(access))
+        self.connection_help = QLabel()
+        self.connection_help.setObjectName("cameraConnectionHelp")
+        self.connection_help.setWordWrap(True)
+        self.connection_help.hide()
         self.expand = QPushButton("Ampliar")
         self.expand.clicked.connect(lambda: central.focus_camera(access))
         self.options = QToolButton()
@@ -183,6 +188,7 @@ class CameraPanel(QFrame):
         layout.addLayout(header)
         layout.addWidget(self.video, 1)
         layout.addLayout(controls)
+        layout.addWidget(self.connection_help)
         if access is Access.NORTH:
             self.recognize = QCheckBox("Identificar vehículos en el video")
             self.recognize.setEnabled(False)
@@ -218,11 +224,13 @@ class CameraPanel(QFrame):
             self.calibrate.hide()
             self.mark.hide()
 
-    def status(self, text, button, configured=True):
+    def status(self, text, button, configured=True, detail=""):
         self.state.setText(text)
         self.state.setToolTip("")
         self.connect_button.setText(button)
         self.options.setVisible(configured)
+        self.connection_help.setText(detail)
+        self.connection_help.setVisible(bool(detail))
         if text != "En vivo":
             self.video.display(QImage())
 
@@ -271,7 +279,7 @@ class CameraCentral(QDialog):
         lab = QPushButton("Monitoreo simulado y laboratorio de visión")
         lab.clicked.connect(self.openLaboratory)
         layout.addWidget(lab)
-        self.configure_all = QPushButton("Configurar las cuatro cámaras USB conectadas")
+        self.configure_all = QPushButton("Detectar y conectar las cuatro cámaras USB")
         self.configure_all.clicked.connect(self.configure_usb_cameras)
         layout.addWidget(self.configure_all)
         for index, access in enumerate(Access):
@@ -567,8 +575,9 @@ class CameraCentral(QDialog):
                 continue
             if not stream.isRunning() or monotonic() - stream.last_received > 5:
                 self.stop(access)
-                panel.status("Sin señal", "Reintentar")
-                panel.state.setToolTip(stream.error)
+                detail = stream.error or f"{url} no está enviando imágenes."
+                panel.status("Sin señal", "Reintentar", detail=detail)
+                panel.state.setToolTip(detail)
                 continue
             frame = stream.take_frame()
             if frame is not None:
@@ -580,6 +589,8 @@ class CameraCentral(QDialog):
                 panel.video.display(image.copy())
                 panel.state.setText("En vivo")
                 panel.state.setToolTip("")
+                panel.connection_help.clear()
+                panel.connection_help.hide()
                 if access is Access.NORTH:
                     panel.recognize.setEnabled(True)
                     if self.recognition_token and frame.recognition_token is self.recognition_token:

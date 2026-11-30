@@ -70,8 +70,29 @@ class LiveStream(QThread):
                 self.publish(frame)
         except ImportError:
             self.error = 'Instala el extra de video con pip install -e ".[vision]".'
+        except TimeoutError:
+            if com_port(self.url):
+                self.error = (
+                    f"{self.url} no respondió con una imagen. Comprueba que esta cámara tenga "
+                    "cargado el firmware de la carpeta firmware/esp32-camara y suficiente energía."
+                )
+            else:
+                self.error = "La cámara agotó el tiempo de espera. Comprueba la red y la URL."
+        except OSError as exc:
+            if com_port(self.url):
+                self.error = (
+                    f"No se pudo abrir {self.url}: {exc}. Cierra PlatformIO/Monitor serie y "
+                    "pulsa Reintentar."
+                )
+            else:
+                self.error = f"No se pudo leer la cámara: {exc}. Comprueba la URL y la red."
         except Exception as exc:
-            self.error = f"No se pudo leer el video ({type(exc).__name__})."
+            if com_port(self.url):
+                self.error = (
+                    f"Error leyendo {self.url} ({type(exc).__name__}). Revisa la cámara USB."
+                )
+            else:
+                self.error = f"No se pudo leer el video ({type(exc).__name__})."
         finally:
             if capture is not None:
                 capture.release()
