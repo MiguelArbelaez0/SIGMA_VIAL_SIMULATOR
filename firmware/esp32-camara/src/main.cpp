@@ -1,6 +1,6 @@
 #include <Arduino.h>
 #include <esp_camera.h>
-#ifdef SIGMA_CAMARA_USB
+#if defined(SIGMA_CAMARA_USB) || defined(SIGMA_CAMARA_RELAY)
 #include <img_converters.h>
 #include "north_queue.h"
 
@@ -44,6 +44,12 @@ bool initializeCamera() {
 #ifndef SIGMA_CAMARA_USB
 #include <WiFi.h>
 #include <esp_http_server.h>
+#ifndef CAMERA_SLOT_ID
+#define CAMERA_SLOT_ID 0
+#endif
+#ifndef CAMERA_IP_SUFFIX
+#define CAMERA_IP_SUFFIX 240
+#endif
 #ifdef SIGMA_CAMARA_PRESENTACION
 #include "ap_local.h"
 constexpr char SSID[] = SIGMA_AP_SSID;
@@ -55,6 +61,45 @@ constexpr char SSID[] = "Estudiantes-CEIPA";
 #endif
 httpd_handle_t server = nullptr;
 IPAddress announced;
+constexpr uint8_t cameraSlot = CAMERA_SLOT_ID;
+constexpr uint8_t cameraIpSuffix = CAMERA_IP_SUFFIX;
+uint32_t nextProcessorFrame = 0;
+uint32_t nextWifiReconnect = 0;
+int lastWifiStatus = -2;
+bool uplinkAnnounced = false;
+uint32_t nextUplinkDiagnostic = 0;
+
+void forwardFrameToProcessor(const camera_fb_t* frame) {
+    if (!WiFi.isConnected() || static_cast<int32_t>(millis() - nextProcessorFrame) < 0) return;
+    nextProcessorFrame = millis() + 1600;
+    if (!frame || frame->format != PIXFORMAT_JPEG) return;
+    WiFiClient client;
+    client.setTimeout(500);
+    if (client.connect(IPAddress(192, 168, 4, 1), 5051, 400)) {
+        uint8_t header[13] = {'S', 'V', 'I', '1', cameraSlot};
+        header[5] = static_cast<uint8_t>(frame->width);
+        header[6] = static_cast<uint8_t>(frame->width >> 8);
+        header[7] = static_cast<uint8_t>(frame->height);
+        header[8] = static_cast<uint8_t>(frame->height >> 8);
+        const uint32_t length = frame->len;
+        header[9] = static_cast<uint8_t>(length);
+        header[10] = static_cast<uint8_t>(length >> 8);
+        header[11] = static_cast<uint8_t>(length >> 16);
+        header[12] = static_cast<uint8_t>(length >> 24);
+        const bool sent = client.write(header, sizeof(header)) == sizeof(header) &&
+            client.write(frame->buf, frame->len) == frame->len;
+        if (sent) client.flush();
+        client.stop();
+        if (sent && !uplinkAnnounced) {
+            Serial.printf("UPLINK slot=%u OK bytes=%u\n", cameraSlot,
+                          static_cast<unsigned>(frame->len));
+            uplinkAnnounced = true;
+        }
+    } else if (static_cast<int32_t>(millis() - nextUplinkDiagnostic) >= 0) {
+        nextUplinkDiagnostic = millis() + 5000;
+        Serial.printf("UPLINK slot=%u sin respuesta TCP 5051\n", cameraSlot);
+    }
+}
 
 esp_err_t stream(httpd_req_t* req) {
     esp_err_t result = httpd_resp_set_type(req, "multipart/x-mixed-replace; boundary=frame");
@@ -78,7 +123,7 @@ esp_err_t stream(httpd_req_t* req) {
 #endif
 
 void setup() {
-#ifdef SIGMA_CAMARA_USB
+#if defined(SIGMA_CAMARA_USB) || defined(SIGMA_CAMARA_RELAY)
     Serial.begin(460800);
     Serial.setTimeout(250);
 #else
@@ -121,13 +166,19 @@ void setup() {
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+    WiFi.config(
+        IPAddress(192, 168, 4, cameraIpSuffix), IPAddress(192, 168, 4, 1),
+        IPAddress(255, 255, 255, 0)
+    );
     WiFi.begin(SSID, CAMERA_PASSWORD);
+    nextProcessorFrame = millis() + cameraSlot * 400;
+    nextWifiReconnect = millis() + 5000;
     Serial.printf("Camara lista. Conectando a %s...\n", SSID);
 #endif
 }
 
 void loop() {
-#ifdef SIGMA_CAMARA_USB
+#if defined(SIGMA_CAMARA_USB) || defined(SIGMA_CAMARA_RELAY)
     if (!cameraReady && static_cast<int32_t>(millis() - nextCameraRetry) >= 0) {
         initializeCamera();
     }
@@ -182,7 +233,19 @@ void loop() {
     if (fastFrame && millis() - fastSince > 900) endFastFrame();
     delay(1);
 #else
-    delay(500);
+    delay(1);
+#endif
+
+#ifndef SIGMA_CAMARA_USB
+    const int wifiStatus = WiFi.status();
+    if (wifiStatus != lastWifiStatus) {
+        lastWifiStatus = wifiStatus;
+        Serial.printf("WIFI estado=%d IP=%s\n", wifiStatus, WiFi.localIP().toString().c_str());
+    }
+    if (wifiStatus != WL_CONNECTED && static_cast<int32_t>(millis() - nextWifiReconnect) >= 0) {
+        nextWifiReconnect = millis() + 5000;
+        WiFi.reconnect();
+    }
     if (!cameraReady) return;
     if (!WiFi.isConnected()) {
         announced = IPAddress();
@@ -207,6 +270,14 @@ void loop() {
         announced = ip;
         Serial.printf("CAMARA IP=%s URL=http://%s/stream\n",
                       ip.toString().c_str(), ip.toString().c_str());
+    }
+    if (cameraReady && WiFi.isConnected() &&
+        static_cast<int32_t>(millis() - nextProcessorFrame) >= 0) {
+        camera_fb_t* frame = esp_camera_fb_get();
+        if (frame) {
+            forwardFrameToProcessor(frame);
+            esp_camera_fb_return(frame);
+        }
     }
 #endif
 }

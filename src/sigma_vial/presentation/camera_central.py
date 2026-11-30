@@ -28,7 +28,6 @@ from sigma_vial.infrastructure.north_alignment import NorthAlignment, same_guide
 from sigma_vial.infrastructure.usb_camera import NorthCalibration, com_port
 
 SUGGESTED_URL = "http://172.20.10.2/stream"
-
 CENTRAL_STYLE = """
 QDialog#cameraCentral { background: #101d2c; }
 QFrame#cameraPanel { background: #203247; border: 1px solid #64788d; border-radius: 8px; }

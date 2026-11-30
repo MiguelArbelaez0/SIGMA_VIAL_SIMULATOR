@@ -2,6 +2,7 @@
 #include <cstring>
 #include <WiFi.h>
 #include <lwip/sockets.h>
+#include "camera_pipeline.h"
 
 #ifdef SIGMA_DEMO_AP
 #include "ap_local.h"
@@ -40,6 +41,7 @@ bool listenIPv4() {
     return false;
 }
 WiFiClient client;
+CameraPipeline cameraPipeline;
 IPAddress announcedIP;
 constexpr size_t MAX_LINE = 64;
 struct LineBuffer {
@@ -94,6 +96,29 @@ void serviceWifi() {
 
 constexpr unsigned MAX_COUNT = 9999;
 
+void writeTraffic(Print& output, const unsigned counts[CameraPipeline::cameraCount]) {
+    const unsigned ns = counts[0] + counts[1];
+    const unsigned eo = counts[2] + counts[3];
+    const unsigned total = ns + eo;
+    const char* mayor = "EMPATE";
+    if (!total) mayor = "SIN_DEMANDA";
+    else if (ns > eo) mayor = "NS";
+    else if (eo > ns) mayor = "EO";
+    output.printf("OK NS=%u EO=%u TOTAL=%u MAYOR=%s\n", ns, eo, total, mayor);
+}
+
+void writeCameraTraffic(Print& output, const unsigned counts[CameraPipeline::cameraCount]) {
+    const unsigned ns = counts[0] + counts[1];
+    const unsigned eo = counts[2] + counts[3];
+    const unsigned total = ns + eo;
+    const char* mayor = "EMPATE";
+    if (!total) mayor = "SIN_DEMANDA";
+    else if (ns > eo) mayor = "NS";
+    else if (eo > ns) mayor = "EO";
+    output.printf("OK NS=%u EO=%u TOTAL=%u MAYOR=%s N=%u S=%u E=%u O=%u\n",
+                  ns, eo, total, mayor, counts[0], counts[1], counts[2], counts[3]);
+}
+
 void processLine(char* line, Print& output, bool serialPort) {
     if (serialPort && strcmp(line, "TEST TCP") == 0) {
         WiFiClient probe;
@@ -129,6 +154,27 @@ void processLine(char* line, Print& output, bool serialPort) {
         output.println("PONG");
         return;
     }
+    if (serialPort && strcmp(command, "INFO") == 0 && !token) {
+        Serial.printf("WIFI mode=%u AP_IP=%s stations=%u\n", WiFi.getMode(),
+                      WiFi.softAPIP().toString().c_str(), WiFi.softAPgetStationNum());
+        cameraPipeline.diagnostics(Serial);
+        return;
+    }
+    if (strcmp(command, "CAMARAS") == 0 && !token) {
+        uint8_t counts[CameraPipeline::cameraCount];
+        if (!cameraPipeline.counts(counts)) {
+            output.println("ERROR esperando imagen reciente de las cuatro camaras");
+            return;
+        }
+        const unsigned cameraCounts[] = {counts[0], counts[1], counts[2], counts[3]};
+        writeCameraTraffic(output, cameraCounts);
+        return;
+    }
+    if (strcmp(command, "CALIBRAR") == 0 && !token) {
+        cameraPipeline.requestCalibration();
+        output.println("OK calibracion solicitada; deja las vias vacias y quietas");
+        return;
+    }
     if (strcmp(command, "TRAFICO") != 0) {
         output.println("ERROR comando invalido");
         return;
@@ -156,14 +202,10 @@ void processLine(char* line, Print& output, bool serialPort) {
         output.println("ERROR sobran valores");
         return;
     }
-    const unsigned ns = counts[0] + counts[1];
-    const unsigned eo = counts[2] + counts[3];
-    const unsigned total = ns + eo;
-    const char* mayor = "EMPATE";
-    if (!total) mayor = "SIN_DEMANDA";
-    else if (ns > eo) mayor = "NS";
-    else if (eo > ns) mayor = "EO";
-    output.printf("OK NS=%u EO=%u TOTAL=%u MAYOR=%s\n", ns, eo, total, mayor);
+    const unsigned cameraCounts[] = {
+        counts[0], counts[1], counts[2], counts[3]
+    };
+    writeTraffic(output, cameraCounts);
 }
 
 void setup() {
@@ -171,7 +213,9 @@ void setup() {
 #ifdef SIGMA_DEMO_AP
     WiFi.persistent(false);
     WiFi.mode(WIFI_AP);
-    WiFi.softAP(SIGMA_AP_SSID, SIGMA_AP_PASSWORD);
+    const bool apStarted = WiFi.softAP(SIGMA_AP_SSID, SIGMA_AP_PASSWORD, 1, false, 4);
+    Serial.printf("AP start=%s IP=%s clientes=4\n", apStarted ? "OK" : "ERROR",
+                  WiFi.softAPIP().toString().c_str());
 #else
     if (SIGMA_WIFI_PASSWORD[0]) {
         WiFi.persistent(false);
@@ -182,6 +226,7 @@ void setup() {
         Serial.println("Wi-Fi pendiente: configure wifi_local.h");
     }
 #endif
+    cameraPipeline.begin();
 }
 
 void readCommand(Stream& stream, LineBuffer& line, bool serialPort) {
@@ -208,6 +253,7 @@ void readCommand(Stream& stream, LineBuffer& line, bool serialPort) {
 
 void loop() {
     serviceWifi();
+    cameraPipeline.poll();
     static LineBuffer serialLine;
     readCommand(Serial, serialLine, true);
 }

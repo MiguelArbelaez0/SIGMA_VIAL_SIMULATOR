@@ -33,7 +33,9 @@ def wlan_ssids(output):
 
 def demand_text(response):
     match = re.fullmatch(
-        r"OK NS=(\d+) EO=(\d+) TOTAL=(\d+) MAYOR=(NS|EO|EMPATE|SIN_DEMANDA)", response
+        r"OK NS=(\d+) EO=(\d+) TOTAL=(\d+) MAYOR=(NS|EO|EMPATE|SIN_DEMANDA)"
+        r"(?: N=\d+ S=\d+ E=\d+ O=\d+)?",
+        response,
     )
     if not match:
         return ""
@@ -67,6 +69,14 @@ class WifiPanel(QGroupBox):
         self.sample_button = QPushButton("Consultar vehículos en espera")
         self.sample_button.setEnabled(False)
         self.sample_button.clicked.connect(self.send_sample)
+        self.camera_mode = QCheckBox("Procesar imágenes de las cuatro cámaras en el ESP32")
+        self.camera_mode.setToolTip(
+            "Las cámaras deben estar conectadas por Wi-Fi al punto de acceso del procesador."
+        )
+        self.camera_mode.toggled.connect(self._camera_mode_changed)
+        self.calibrate_cameras = QPushButton("Calibrar cámaras con las vías vacías")
+        self.calibrate_cameras.setEnabled(False)
+        self.calibrate_cameras.clicked.connect(self.request_camera_calibration)
         self.sent = QLabel()
         self.reply = QLabel()
         for label in (self.sent, self.reply):
@@ -95,12 +105,14 @@ class WifiPanel(QGroupBox):
         layout.addWidget(self.change_address, 0, 1)
         layout.addWidget(self.address, 1, 0)
         layout.addWidget(self.sample_button, 1, 1)
-        layout.addWidget(self.result, 2, 0, 1, 2)
-        layout.addWidget(self.counts, 3, 0, 1, 2)
-        layout.addWidget(self.details, 4, 0, 1, 2)
-        layout.addWidget(self.sent, 5, 0, 1, 2)
-        layout.addWidget(self.reply, 6, 0, 1, 2)
-        layout.addWidget(self.wifi_settings, 7, 0, 1, 2)
+        layout.addWidget(self.camera_mode, 2, 0, 1, 2)
+        layout.addWidget(self.calibrate_cameras, 3, 0, 1, 2)
+        layout.addWidget(self.result, 4, 0, 1, 2)
+        layout.addWidget(self.counts, 5, 0, 1, 2)
+        layout.addWidget(self.details, 6, 0, 1, 2)
+        layout.addWidget(self.sent, 7, 0, 1, 2)
+        layout.addWidget(self.reply, 8, 0, 1, 2)
+        layout.addWidget(self.wifi_settings, 9, 0, 1, 2)
         self.button.clicked.connect(self.toggle)
         self.address.returnPressed.connect(self.toggle)
         self.socket = None
@@ -173,7 +185,19 @@ class WifiPanel(QGroupBox):
             self.connect_device()
 
     def send_sample(self):
-        if not self.ready or self.pending is not None or self.queue_counts is None:
+        if not self.ready or self.pending is not None:
+            return
+        if self.camera_mode.isChecked():
+            self.sample_token = None
+            self.accept_decision = self.running
+            self.sample_time = monotonic()
+            self.pending = "CAMARAS"
+            self.sample_button.setEnabled(False)
+            self.calibrate_cameras.setEnabled(False)
+            self.socket.write(b"CAMARAS\n")
+            self.timer.start(5000)
+            return
+        if self.queue_counts is None:
             return
         counts = list(self.queue_counts())
         observation = self.north_observation()
@@ -184,17 +208,37 @@ class WifiPanel(QGroupBox):
         self.sample_time = monotonic()
         self.pending = "TRAFICO " + " ".join(str(count) for count in counts)
         self.sample_button.setEnabled(False)
+        self.calibrate_cameras.setEnabled(False)
         self.socket.write((self.pending + "\n").encode("ascii"))
         self.timer.start(5000)
 
     def processor_axis(self):
         if self.decision and self.ready and self.running:
-            token, axis, timestamp = self.decision
+            token, axis, timestamp, camera_source = self.decision
+            if camera_source and self.camera_mode.isChecked() and monotonic() - timestamp <= 2:
+                return axis
             current = self.north_observation()
-            if current and current[0] is token and monotonic() - timestamp <= 2:
+            if (
+                not camera_source
+                and current
+                and current[0] is token
+                and monotonic() - timestamp <= 2
+            ):
                 return axis
             self.decision = None
         return None
+
+    def _camera_mode_changed(self, enabled):
+        self.calibrate_cameras.setEnabled(self.ready and enabled and self.pending is None)
+
+    def request_camera_calibration(self):
+        if not self.ready or self.pending is not None:
+            return
+        self.pending = "CALIBRAR"
+        self.sample_button.setEnabled(False)
+        self.calibrate_cameras.setEnabled(False)
+        self.socket.write(b"CALIBRAR\n")
+        self.timer.start(5000)
 
     def toggle(self):
         if self.socket is not None:
@@ -256,26 +300,66 @@ class WifiPanel(QGroupBox):
                     response = bytes(socket.readLine()).strip().decode("ascii", errors="replace")
             if self.pending is not None and response.startswith(("OK ", "ERROR ")):
                 timer.stop()
-                self.sent.setText(f"PC envía (N, S, E, O): {self.pending}")
                 self.reply.setText(f"ESP32 responde: {response}")
-                n, s, e, o = self.pending.split()[1:]
-                source = (
-                    "Norte medido por cámara · Otros accesos simulados"
-                    if self.sample_token is not None
-                    else "Filas medidas por el simulador"
-                )
-                self.counts.setText(
-                    f"{source}\nNorte: {n}   Sur: {s}   Oriente: {e}   Occidente: {o}"
-                )
                 self.details.show()
+                if self.pending == "CALIBRAR":
+                    self.sent.setText("PC solicita recalibrar las cuatro cámaras")
+                    self.counts.setText("Deja las vías vacías y las cámaras quietas unos segundos.")
+                    self.counts.show()
+                    self.pending = None
+                    self.sample_button.setEnabled(True)
+                    self.calibrate_cameras.setEnabled(self.camera_mode.isChecked())
+                    self.status.setText("Calibración de cámaras solicitada")
+                    return
+                request = self.pending
+                self.sent.setText(
+                    "PC solicita una muestra de las cuatro cámaras"
+                    if request == "CAMARAS"
+                    else f"PC envía (N, S, E, O): {request}"
+                )
+                if request == "CAMARAS":
+                    camera_counts = re.search(r" N=(\d+) S=(\d+) E=(\d+) O=(\d+)$", response)
+                    if camera_counts:
+                        n, s, e, o = camera_counts.groups()
+                        self.counts.setText(
+                            "Imágenes procesadas por el ESP32\n"
+                            f"Norte: {n}   Sur: {s}   Oriente: {e}   Occidente: {o}"
+                        )
+                    else:
+                        self.counts.setText(
+                            "Falta una imagen reciente de alguna cámara. "
+                            "La simulación sigue activa."
+                        )
+                else:
+                    n, s, e, o = request.split()[1:]
+                    source = (
+                        "Norte medido por cámara · Otros accesos simulados"
+                        if self.sample_token is not None
+                        else "Filas medidas por el simulador"
+                    )
+                    self.counts.setText(
+                        f"{source}\nNorte: {n}   Sur: {s}   Oriente: {e}   Occidente: {o}"
+                    )
                 self.pending = None
                 self.sample_button.setEnabled(True)
+                self.calibrate_cameras.setEnabled(self.camera_mode.isChecked())
                 summary = demand_text(response)
                 self.decision = None
                 if summary and self.accept_decision:
                     axis = {"NS": "ns", "EO": "ew"}.get(response.rsplit("=", 1)[-1])
+                    if request == "CAMARAS" and axis is None:
+                        axis = {"MAYOR=NS": "ns", "MAYOR=EO": "ew"}.get(
+                            re.search(r"MAYOR=(NS|EO)", response).group(0)
+                            if re.search(r"MAYOR=(NS|EO)", response)
+                            else ""
+                        )
                     if axis:
-                        self.decision = self.sample_token, axis, self.sample_time
+                        self.decision = (
+                            self.sample_token,
+                            axis,
+                            self.sample_time,
+                            request == "CAMARAS",
+                        )
                         if self.processor_axis():
                             name = "Norte–Sur" if axis == "ns" else "Oriente–Occidente"
                             summary += f" El procesador pide dar paso a {name}."
@@ -283,7 +367,11 @@ class WifiPanel(QGroupBox):
                 self.result.setVisible(bool(summary))
                 self.counts.setVisible(bool(summary))
                 if not summary:
-                    self.status.setText("La placa no pudo interpretar estos conteos.")
+                    self.status.setText(
+                        "Esperando imágenes recientes de las cuatro cámaras"
+                        if request == "CAMARAS"
+                        else "La placa no pudo interpretar estos conteos."
+                    )
                 else:
                     self.status.setText("Datos actuales" if self.running else "En pausa")
             elif not self.ready and response == "PONG":
@@ -298,6 +386,7 @@ class WifiPanel(QGroupBox):
                 self.reply.clear()
                 self.status.setText("Placa conectada. Esperando el primer conteo.")
                 self.sample_button.setEnabled(self.queue_counts is not None)
+                self.calibrate_cameras.setEnabled(self.camera_mode.isChecked())
                 if self.running:
                     self.auto_timer.start()
             else:
@@ -378,6 +467,7 @@ class WifiPanel(QGroupBox):
                 socket.abort()
             socket.deleteLater()
         self.sample_button.setEnabled(False)
+        self.calibrate_cameras.setEnabled(False)
         self.address.setEnabled(True)
         self.button.setText("Conectar al ESP32")
         self.button.setToolTip("")

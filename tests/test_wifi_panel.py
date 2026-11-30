@@ -172,3 +172,35 @@ def test_camera_replaces_only_north_and_decision_requires_current_calibration(qt
     assert bytes(peer.readLine()) == b"TRAFICO 99 2 1 0\n"
     panel.disconnect_device()
     server.close()
+
+
+def test_processor_can_request_and_report_four_camera_image_counts(qtbot, settings):
+    server = QTcpServer()
+    assert server.listen(QHostAddress.SpecialAddress.LocalHost, 5050)
+    panel = WifiPanel(lambda: (8, 7, 6, 5), settings)
+    qtbot.addWidget(panel)
+    panel.address.setText("127.0.0.1")
+    panel.camera_mode.setChecked(True)
+    panel.set_running(True)
+    panel.button.click()
+    qtbot.waitUntil(server.hasPendingConnections)
+    peer = server.nextPendingConnection()
+    qtbot.waitUntil(peer.canReadLine)
+    assert bytes(peer.readLine()) == b"PING\n"
+    peer.write(b"PONG\n")
+    qtbot.waitUntil(peer.canReadLine, timeout=3000)
+    assert bytes(peer.readLine()) == b"CAMARAS\n"
+    peer.write(b"OK NS=3 EO=7 TOTAL=10 MAYOR=EO N=1 S=2 E=3 O=4\n")
+    qtbot.waitUntil(lambda: panel.status.text() == "Datos actuales")
+    assert panel.counts.text().endswith("Norte: 1   Sur: 2   Oriente: 3   Occidente: 4")
+    assert "Oriente y Occidente" in panel.result.text()
+    assert panel.processor_axis() == "ew"
+
+    panel.calibrate_cameras.click()
+    qtbot.waitUntil(peer.canReadLine)
+    assert bytes(peer.readLine()) == b"CALIBRAR\n"
+    peer.write(b"OK calibracion solicitada; deja las vias vacias y quietas\n")
+    qtbot.waitUntil(lambda: panel.status.text() == "Calibración de cámaras solicitada")
+    assert panel.calibrate_cameras.isEnabled()
+    panel.disconnect_device()
+    server.close()
