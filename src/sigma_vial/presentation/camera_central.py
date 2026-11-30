@@ -271,6 +271,9 @@ class CameraCentral(QDialog):
         lab = QPushButton("Monitoreo simulado y laboratorio de visión")
         lab.clicked.connect(self.openLaboratory)
         layout.addWidget(lab)
+        self.configure_all = QPushButton("Configurar las cuatro cámaras USB conectadas")
+        self.configure_all.clicked.connect(self.configure_usb_cameras)
+        layout.addWidget(self.configure_all)
         for index, access in enumerate(Access):
             panel = self.panels[access] = CameraPanel(self, access)
             self.grid.addWidget(panel, index // 2, index % 2)
@@ -279,6 +282,40 @@ class CameraCentral(QDialog):
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.refresh)
         QApplication.instance().aboutToQuit.connect(self.close)
+
+    def configure_usb_cameras(self):
+        from PySide6.QtSerialPort import QSerialPortInfo
+
+        cameras = sorted(
+            (
+                port.portName()
+                for port in QSerialPortInfo.availablePorts()
+                if port.vendorIdentifier() == 0x1A86 and port.productIdentifier() == 0x7523
+            ),
+            key=lambda name: int(name[3:]),
+        )
+        if len(cameras) != 4:
+            QMessageBox.information(
+                self,
+                "Cámaras USB",
+                f"Windows detecta {len(cameras)} de las 4 cámaras CH340 necesarias. "
+                "Conecta las cuatro y vuelve a intentarlo.",
+            )
+            return
+        for access, port in zip(Access, cameras, strict=True):
+            self.assign(access, port)
+        QMessageBox.information(
+            self,
+            "Cámaras USB configuradas",
+            "\n".join(
+                f"{access.value}: {port}" for access, port in zip(Access, cameras, strict=True)
+            ),
+        )
+
+    def closeEvent(self, event):
+        for access in tuple(self.active):
+            self.stop(access)
+        super().closeEvent(event)
 
     def idle(self, access):
         panel = self.panels[access]

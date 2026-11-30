@@ -547,7 +547,7 @@ En este PC, al pulsar **Conectar al ESP32** para la IP de presentación, si fall
 
 ## Presentación por USB directo
 
-Conecta el procesador y la cámara al PC con cables USB de datos y cierra los monitores serie. En **Cambiar dirección**, escribe el puerto del procesador (COM3 en este PC). En **Central de Monitoreo → Norte → Opciones → Editar URL**, escribe el puerto de la cámara (COM4). En las sesiones siguientes, pulsa **Conectar al ESP32**, inicia la simulación y pulsa **Conectar** en Norte. La aplicación conserva los puertos elegidos. [Firmware y protocolo de la cámara USB](firmware/esp32-camara/README.md).
+Conecta las cuatro cámaras y el procesador al PC por USB, y cierra los monitores serie. Pulsa **Conectar al ESP32** para el procesador. En **Central de Monitoreo**, pulsa **Configurar las cuatro cámaras USB conectadas**. SIGMA VIAL asigna por número de puerto, en orden, una cámara a Norte, Sur, Oriente y Occidente. En este PC se detectaron COM9, COM10, COM11 y COM12 como cámaras, y COM3 como procesador. Las cámaras guardadas se conectan al abrir la central. La función de medición de fila y autoalineación sigue disponible solo en Norte. [Firmware y protocolo de la cámara USB](firmware/esp32-camara/README.md).
 
 ### Medir la fila de Norte con la cámara
 

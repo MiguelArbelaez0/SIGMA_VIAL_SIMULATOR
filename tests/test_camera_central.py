@@ -128,6 +128,41 @@ def test_camera_address_validation():
             camera_url(value)
 
 
+def test_detect_four_usb_cameras_assigns_ports_by_access(monkeypatch, qtbot, tmp_path):
+    from PySide6 import QtSerialPort
+    from PySide6.QtWidgets import QMessageBox
+
+    class Port:
+        def __init__(self, name, vendor, product):
+            self.name, self.vendor, self.product = name, vendor, product
+
+        def portName(self):
+            return self.name
+
+        def vendorIdentifier(self):
+            return self.vendor
+
+        def productIdentifier(self):
+            return self.product
+
+    ports = [
+        Port("COM12", 0x1A86, 0x7523),
+        Port("COM3", 0x10C4, 0xEA60),
+        Port("COM10", 0x1A86, 0x7523),
+        Port("COM9", 0x1A86, 0x7523),
+        Port("COM11", 0x1A86, 0x7523),
+    ]
+    monkeypatch.setattr(QtSerialPort.QSerialPortInfo, "availablePorts", lambda: ports)
+    settings = QSettings(str(tmp_path / "usb-cameras.ini"), QSettings.Format.IniFormat)
+    center = CameraCentral(None, settings)
+    qtbot.addWidget(center)
+    configured = []
+    monkeypatch.setattr(center, "assign", lambda access, port: configured.append((access, port)))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.StandardButton.Ok)
+    center.configure_usb_cameras()
+    assert configured == list(zip(Access, ("COM9", "COM10", "COM11", "COM12"), strict=True))
+
+
 def test_only_north_uses_fresh_frames_from_current_calibration(qtbot, tmp_path):
     from time import monotonic
     from types import SimpleNamespace
