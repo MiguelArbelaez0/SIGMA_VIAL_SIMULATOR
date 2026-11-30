@@ -715,22 +715,31 @@ class MonitoringCenter(QDialog):
                 "Sin lectura confirmada · procesando nueva imagen"
             )
             self.plate_record.setText("Sin ficha: esperando texto OCR confirmado.")
-        self.plate_picture.setPixmap(
-            QPixmap.fromImage(snapshot.image).scaled(
-                640,
-                360,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
+        image_pixmap = QPixmap.fromImage(snapshot.image)
+        if not image_pixmap.isNull():
+            self.plate_picture.setPixmap(
+                image_pixmap.scaled(
+                    640,
+                    360,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
             )
-        )
-        self.plate_crop.setPixmap(
-            QPixmap.fromImage(snapshot.crop()).scaled(
-                300,
-                100,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
+        else:
+            self.plate_picture.clear()
+
+        crop_pixmap = QPixmap.fromImage(snapshot.crop())
+        if not crop_pixmap.isNull():
+            self.plate_crop.setPixmap(
+                crop_pixmap.scaled(
+                    300,
+                    100,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
             )
-        )
+        else:
+            self.plate_crop.clear()
         if snapshot.track is None:
             self.plate_info.setText("Cámara sintética · Sin vehículo seguido · Sin lectura")
             self.plate_record.setText("Sin ficha: no se consulta sin lectura confirmada.")
