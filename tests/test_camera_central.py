@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
@@ -19,6 +19,9 @@ def camera_server(color):
             pass
 
         def do_GET(self):
+            if server.offline.is_set():
+                self.send_error(503)
+                return
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
             self.end_headers()
@@ -47,6 +50,7 @@ def camera_server(color):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.stop = Event()
     server.stalled = Event()
+    server.offline = Event()
     server.connections = 0
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -186,6 +190,58 @@ def test_wifi_camera_recovers_after_live_stream_closes(monkeypatch):
     assert next(frames) == (b"second", None, None)
     stopping.set()
     assert list(frames) == []
+
+
+def test_four_wifi_panels_recover_a_late_camera_without_another_click(monkeypatch, qtbot, tmp_path):
+    from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
+    from sigma_vial.presentation import camera_central
+
+    settings = QSettings(str(tmp_path / "arrival.ini"), QSettings.Format.IniFormat)
+    center = CameraCentral(None, settings)
+    qtbot.addWidget(center)
+    monkeypatch.setattr(camera_central, "WIFI_RETRY_SECONDS", 0.15)
+    with ExitStack() as servers:
+        for access, color in zip(Access, (50, 100, 150, 200), strict=True):
+            url, server = servers.enter_context(camera_server((color, color, color)))
+            monkeypatch.setitem(PRESENTATION_STREAMS, access, url)
+            if access is Access.SOUTH:
+                south = server
+                south.offline.set()
+        center.configure_wifi_cameras()
+        try:
+            qtbot.waitUntil(lambda: center.panels[Access.SOUTH].state.text() == "Sin señal")
+            assert center.panels[Access.SOUTH].video.image.isNull()
+            south.offline.clear()
+            qtbot.waitUntil(
+                lambda: all(panel.state.text() == "En vivo" for panel in center.panels.values()),
+                timeout=7000,
+            )
+            for access, color in zip(Access, (50, 100, 150, 200), strict=True):
+                assert abs(center.panels[access].video.image.pixelColor(119, 40).red() - color) < 8
+            center.toggle(Access.SOUTH)
+            assert Access.SOUTH not in center.active
+            assert center.panels[Access.SOUTH].state.text() == "Desconectada"
+        finally:
+            center.close()
+
+
+def test_windows_wifi_button_waits_for_confirmed_network(monkeypatch, qtbot, tmp_path):
+    from sigma_vial.presentation import camera_central
+
+    settings = QSettings(str(tmp_path / "network.ini"), QSettings.Format.IniFormat)
+    center = CameraCentral(None, settings)
+    qtbot.addWidget(center)
+    monkeypatch.setattr(camera_central.sys, "platform", "win32")
+    monkeypatch.setattr(center.wifi_join, "start", lambda: None)
+    center.wireless.click()
+    assert not center.active and not center.wireless.isEnabled()
+    center.wifi_join.finished.emit(False)
+    assert not center.active and center.wireless.isEnabled()
+    assert not center.network_help.isHidden()
+    center.wireless.click()
+    center.wifi_join.finished.emit(True)
+    assert center.active == set(Access) and center.network_help.isHidden()
+    center.close()
 
 
 def test_usb_timeout_explains_how_to_recover(monkeypatch):

@@ -19,16 +19,8 @@ from PySide6.QtWidgets import (
     QToolTip,
 )
 
+from sigma_vial.infrastructure.presentation_wifi import PRESENTATION_SSID, wlan_ssids
 from sigma_vial.infrastructure.usb_camera import com_port
-
-PRESENTATION_SSID = "SIGMA-VIAL-Prueba-cf98"
-
-
-def wlan_ssids(output):
-    return {
-        name.strip()
-        for name in re.findall(rb"(?m)^[ \t]*SSID(?: \d+)?[ \t]*:[ \t]*([^\r\n]*)", output)
-    }
 
 
 def demand_text(response):

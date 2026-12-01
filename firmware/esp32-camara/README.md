@@ -15,8 +15,8 @@ Para la presentación USB, conecta ambas placas al PC. En **Cambiar dirección**
 ### Cámaras alimentadas desde el enchufe
 
 1. Conecta el procesador al PC por USB y alimenta las cámaras. Cada placa con su perfil de acceso se une a la red del procesador.
-2. En Windows conecta el Wi-Fi del PC a **SIGMA-VIAL-Prueba-cf98**. El procesador admite las cuatro cámaras y el PC al mismo tiempo.
-3. En SIGMA VIAL abre **Central de Monitoreo → Conectar las cuatro cámaras por Wi-Fi**. La Central guarda las direcciones siguientes y muestra **En vivo** al recibir imágenes de cada acceso. El panel del procesador sigue usando COM3 en este equipo.
+2. En SIGMA VIAL abre **Central de Monitoreo → Conectar las cuatro cámaras por Wi-Fi**. En Windows el botón conecta el PC a **SIGMA-VIAL-Prueba-cf98** mediante su perfil guardado. La primera vez en otro PC, guarda la red desde el menú Wi-Fi de Windows. El procesador admite las cuatro cámaras y el PC al mismo tiempo.
+3. La Central guarda la dirección de cada acceso y muestra **En vivo** cuando recibe video. Si una cámara arranca tarde o pierde señal, su tarjeta muestra **Sin señal** y vuelve a buscar imágenes automáticamente. **Detener reintentos** cancela la búsqueda de ese acceso. El panel del procesador sigue usando COM3 en este equipo.
 
 | Acceso | Perfil grabado | URL de video |
 | --- | --- | --- |
