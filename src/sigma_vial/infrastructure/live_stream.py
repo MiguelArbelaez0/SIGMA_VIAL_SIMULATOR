@@ -80,6 +80,8 @@ class LiveStream(QThread):
                     f"{self.url} no respondió con una imagen. Comprueba que esta cámara tenga "
                     "cargado el firmware de la carpeta firmware/esp32-camara y suficiente energía."
                 )
+            elif self.url in PRESENTATION_STREAMS.values():
+                self.error = "La cámara aún no ha entregado una imagen."
             else:
                 self.error = "La cámara agotó el tiempo de espera. Comprueba la red y la URL."
         except OSError as exc:

@@ -295,6 +295,43 @@ def test_windows_wifi_button_waits_for_confirmed_network(monkeypatch, qtbot, tmp
     center.close()
 
 
+def test_wifi_loss_is_rechecked_without_losing_the_active_streams(monkeypatch, qtbot, tmp_path):
+    from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
+    from sigma_vial.presentation import camera_central
+
+    settings = QSettings(str(tmp_path / "roaming.ini"), QSettings.Format.IniFormat)
+    center = CameraCentral(None, settings)
+    qtbot.addWidget(center)
+    monkeypatch.setattr(camera_central.sys, "platform", "win32")
+    checks = []
+    monkeypatch.setattr(center.wifi_join, "start", lambda: checks.append(True))
+    with camera_server((0, 60, 200)) as (url, north):
+        north.offline.set()
+        for access in Access:
+            endpoint = url if access is Access.NORTH else f"http://127.0.0.1:1/{access.name}"
+            monkeypatch.setitem(PRESENTATION_STREAMS, access, endpoint)
+        center.activate_all()
+        center.wifi_join.finished.emit(True)
+        center.next_wifi_check = 0
+        qtbot.waitUntil(lambda: len(checks) == 2)
+        assert not center.network_help.isHidden() and "Comprobando" in center.network_help.text()
+        center.wifi_join.finished.emit(False)
+        assert "Windows no pudo conectarse" in center.network_help.text()
+        assert center.active == set(Access)
+        center.activate_all()
+        assert len(checks) == 3
+        center.wifi_join.finished.emit(True)
+        assert "esperando imágenes" in center.network_help.text()
+        north.offline.clear()
+        qtbot.waitUntil(lambda: center.panels[Access.NORTH].state.text() == "En vivo", timeout=8000)
+        assert center.network_help.isHidden()
+        center.next_wifi_check = 0
+        center.refresh()
+        assert len(checks) == 3
+        center.close()
+        assert center.next_wifi_check is None
+
+
 def test_usb_timeout_explains_how_to_recover(monkeypatch):
     from sigma_vial.infrastructure import live_stream
 

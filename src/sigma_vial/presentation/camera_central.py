@@ -33,6 +33,7 @@ from sigma_vial.presentation.camera_wifi_join import CameraWifiJoin
 
 SUGGESTED_URL = "http://172.20.10.2/stream"
 WIFI_RETRY_SECONDS = 3
+WIFI_RECHECK_SECONDS = 15
 CENTRAL_STYLE = """
 QDialog#cameraCentral { background: #101d2c; }
 QFrame#cameraPanel { background: #203247; border: 1px solid #64788d; border-radius: 8px; }
@@ -267,6 +268,7 @@ class CameraCentral(QDialog):
                     self.urls[access] = url
         self.active = set()
         self.waiting_for_wifi = set()
+        self.next_wifi_check = None
         self.streams = {}
         self.retry_at = {}
         self.wifi_join = CameraWifiJoin(self)
@@ -343,9 +345,18 @@ class CameraCentral(QDialog):
                 self.panels[access].status("Esperando Wi-Fi…", "Cancelar")
             else:
                 self.start(access)
-        if self.waiting_for_wifi:
+        if self.waiting_for_wifi or (sys.platform == "win32" and self._wifi_video_missing()):
+            self.next_wifi_check = None
             self.wifi_join.start()
         self.update_group_controls()
+
+    def _wifi_video_missing(self):
+        states = [
+            self.panels[access].state.text()
+            for access in self.active
+            if self.urls[access] in PRESENTATION_STREAMS.values()
+        ]
+        return bool(states) and all(state == "Sin señal" for state in states)
 
     def update_group_controls(self):
         live = sum(p.state.text() == "En vivo" for p in self.panels.values())
@@ -373,6 +384,7 @@ class CameraCentral(QDialog):
 
     def _end_wifi_join(self):
         self.wifi_join.cancel()
+        self.next_wifi_check = None
         for access in self.waiting_for_wifi:
             self.idle(access)
         self.waiting_for_wifi.clear()
@@ -381,13 +393,22 @@ class CameraCentral(QDialog):
     def _wifi_joined(self, success):
         waiting = tuple(self.waiting_for_wifi)
         self._end_wifi_join()
+        if success and (waiting or self.active):
+            self.next_wifi_check = monotonic() + WIFI_RECHECK_SECONDS
+        if not waiting and not self._wifi_video_missing():
+            return
         if success:
             for access in waiting:
                 self.start(access)
+            if not waiting:
+                self.network_help.setText(
+                    "Wi-Fi del procesador comprobado. Seguimos esperando imágenes de las cámaras."
+                )
+                self.network_help.show()
         else:
             self.network_help.setText(
                 f"Windows no pudo conectarse a {PRESENTATION_SSID}. "
-                "Comprueba que el procesador esté encendido y vuelve a activar las cámaras."
+                "Con el procesador encendido, pulsa «Ver las 4 cámaras» en la pantalla principal."
             )
             self.network_help.show()
         self.update_group_controls()
@@ -670,9 +691,11 @@ class CameraCentral(QDialog):
     def stop(self, access):
         if access in self.waiting_for_wifi:
             self.waiting_for_wifi.remove(access)
-            if not self.waiting_for_wifi:
-                self.wifi_join.cancel()
         self.active.discard(access)
+        if not self.waiting_for_wifi and not any(
+            self.urls[a] in PRESENTATION_STREAMS.values() for a in self.active
+        ):
+            self._end_wifi_join()
         self.retry_at.pop(self.urls.get(access), None)
         stream = self.streams.get(self.urls.get(access))
         if stream:
@@ -725,6 +748,9 @@ class CameraCentral(QDialog):
                 panel.state.setToolTip("")
                 panel.connection_help.clear()
                 panel.connection_help.hide()
+                if sys.platform == "win32" and url in PRESENTATION_STREAMS.values():
+                    self.network_help.hide()
+                    self.next_wifi_check = monotonic() + WIFI_RECHECK_SECONDS
                 if access is Access.NORTH:
                     panel.recognize.setEnabled(True)
                     if self.recognition_token and frame.recognition_token is self.recognition_token:
@@ -749,6 +775,15 @@ class CameraCentral(QDialog):
                 and monotonic() - self.north_frame.timestamp > 2
             ):
                 panel.help.setText("Lectura vencida. Se usan las filas simuladas.")
+        if (
+            self.next_wifi_check is not None
+            and monotonic() >= self.next_wifi_check
+            and self._wifi_video_missing()
+        ):
+            self.next_wifi_check = None
+            self.network_help.setText("Comprobando la conexión del PC al Wi-Fi del procesador…")
+            self.network_help.show()
+            self.wifi_join.start()
         self.update_group_controls()
         if not self.active and not self.streams:
             self.timer.stop()
