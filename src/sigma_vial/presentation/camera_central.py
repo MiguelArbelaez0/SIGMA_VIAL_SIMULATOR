@@ -32,13 +32,13 @@ from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
 from sigma_vial.presentation.camera_wifi_join import CameraWifiJoin
 
 SUGGESTED_URL = "http://172.20.10.2/stream"
-WIFI_BUTTON = "Conectar las cuatro cámaras por Wi-Fi"
 WIFI_RETRY_SECONDS = 3
 CENTRAL_STYLE = """
 QDialog#cameraCentral { background: #101d2c; }
 QFrame#cameraPanel { background: #203247; border: 1px solid #64788d; border-radius: 8px; }
 QLabel#cameraTitle { color: #ffffff; font-size: 18px; font-weight: 700; }
 QLabel#cameraState { color: #dbe9f6; font-size: 14px; font-weight: 600; }
+QLabel#liveCount { color: #ffffff; font-size: 18px; font-weight: 700; }
 QLabel#cameraConnectionHelp { color: #ffe2a8; font-size: 12px; }
 QCheckBox, QLabel#northHelp { color: #edf6ff; }
 QPushButton, QToolButton {
@@ -159,8 +159,6 @@ class CameraPanel(QFrame):
         self.video = VideoDisplay()
         self.state = QLabel()
         self.state.setObjectName("cameraState")
-        self.connect_button = QPushButton()
-        self.connect_button.clicked.connect(lambda: central.toggle(access))
         self.connection_help = QLabel()
         self.connection_help.setObjectName("cameraConnectionHelp")
         self.connection_help.setWordWrap(True)
@@ -172,19 +170,21 @@ class CameraPanel(QFrame):
         self.options.setText("Opciones")
         self.options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.options)
-        menu.addAction("Editar URL", lambda: central.configure(access))
+        self.connection_action = menu.addAction("Conectar", lambda: central.toggle(access))
+        self.edit_action = menu.addAction("Editar URL", lambda: central.configure(access))
         move = menu.addMenu("Mover a")
+        self.move_action = move.menuAction()
         for other in Access:
             if other != access:
                 action = move.addAction(other.value)
                 action.triggered.connect(
                     lambda checked=False, dest=other: central.move(access, dest)
                 )
-        menu.addAction("Quitar asignación", lambda: central.assign(access, ""))
+        self.remove_action = menu.addAction("Quitar asignación", lambda: central.assign(access, ""))
         self.options.setMenu(menu)
         controls = QHBoxLayout()
-        for widget in (self.connect_button, self.options, self.expand):
-            controls.addWidget(widget)
+        controls.addWidget(self.expand, 1)
+        controls.addWidget(self.options)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 12)
         header = QHBoxLayout()
@@ -232,8 +232,9 @@ class CameraPanel(QFrame):
     def status(self, text, button, configured=True, detail=""):
         self.state.setText(text)
         self.state.setToolTip("")
-        self.connect_button.setText(button)
-        self.options.setVisible(configured)
+        self.connection_action.setText(button)
+        for action in (self.edit_action, self.move_action, self.remove_action):
+            action.setVisible(configured)
         self.connection_help.setText(detail)
         self.connection_help.setVisible(bool(detail))
         if text != "En vivo":
@@ -265,6 +266,7 @@ class CameraCentral(QDialog):
                 if url not in self.urls.values():
                     self.urls[access] = url
         self.active = set()
+        self.waiting_for_wifi = set()
         self.streams = {}
         self.retry_at = {}
         self.wifi_join = CameraWifiJoin(self)
@@ -282,25 +284,33 @@ class CameraCentral(QDialog):
         self.stable_frames = 0
         self.missing_counts = 0
         layout = QVBoxLayout(self)
-        self.grid = QGridLayout()
-        layout.addLayout(self.grid, 1)
-        lab = QPushButton("Monitoreo simulado y laboratorio de visión")
-        lab.clicked.connect(self.openLaboratory)
-        layout.addWidget(lab)
-        self.configure_all = QPushButton("Detectar y conectar las cuatro cámaras USB")
-        self.configure_all.clicked.connect(self.configure_usb_cameras)
-        connections = QHBoxLayout()
-        connections.addWidget(self.configure_all)
-        self.wireless = QPushButton(WIFI_BUTTON)
-        self.wireless.setToolTip(f"Conecta este PC a {PRESENTATION_SSID} para abrir los videos.")
-        self.wireless.clicked.connect(self.join_camera_wifi)
-        connections.addWidget(self.wireless)
-        layout.addLayout(connections)
+        toolbar = QHBoxLayout()
+        self.live_count = QLabel("0 de 4 cámaras en vivo")
+        self.live_count.setObjectName("liveCount")
+        toolbar.addWidget(self.live_count, 1)
+        self.group_button = QPushButton("Activar las 4 cámaras")
+        self.group_button.clicked.connect(self.toggle_all)
+        toolbar.addWidget(self.group_button)
+        settings_button = QToolButton()
+        settings_button.setText("Ajustes")
+        settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(settings_button)
+        menu.addAction("Usar las cámaras Wi-Fi del procesador", self.configure_wifi_cameras)
+        menu.addAction("Detectar y conectar las cuatro cámaras USB", self.configure_usb_cameras)
+        menu.addSeparator()
+        menu.addAction(
+            "Monitoreo simulado y laboratorio de visión", lambda: self.openLaboratory.emit()
+        )
+        settings_button.setMenu(menu)
+        toolbar.addWidget(settings_button)
+        layout.addLayout(toolbar)
         self.network_help = QLabel()
         self.network_help.setObjectName("cameraConnectionHelp")
         self.network_help.setWordWrap(True)
         self.network_help.hide()
         layout.addWidget(self.network_help)
+        self.grid = QGridLayout()
+        layout.addLayout(self.grid, 1)
         for index, access in enumerate(Access):
             panel = self.panels[access] = CameraPanel(self, access)
             self.grid.addWidget(panel, index // 2, index % 2)
@@ -310,42 +320,86 @@ class CameraCentral(QDialog):
         self.timer.timeout.connect(self.refresh)
         QApplication.instance().aboutToQuit.connect(self.close)
 
-    def join_camera_wifi(self):
+    def activate_all(self):
+        if self.focused is not None:
+            self.focus_camera(self.focused)
         self.network_help.hide()
-        if sys.platform != "win32":
-            self.configure_wifi_cameras()
+        if self.waiting_for_wifi:
             return
-        self.wireless.setEnabled(False)
-        self.wireless.setText("Conectando el PC al Wi-Fi del procesador…")
-        self.wifi_join.start()
+        # Un acceso movido conserva su cámara; una misma URL solo ocupa una tarjeta.
+        defaults = {
+            access: url
+            for access, url in PRESENTATION_STREAMS.items()
+            if access not in self.urls and url not in self.urls.values()
+        }
+        if defaults:
+            self.urls.update(defaults)
+            self.save()
+        for access, url in self.urls.items():
+            if access in self.active:
+                continue
+            if sys.platform == "win32" and url in PRESENTATION_STREAMS.values():
+                self.waiting_for_wifi.add(access)
+                self.panels[access].status("Esperando Wi-Fi…", "Cancelar")
+            else:
+                self.start(access)
+        if self.waiting_for_wifi:
+            self.wifi_join.start()
+        self.update_group_controls()
+
+    def update_group_controls(self):
+        live = sum(p.state.text() == "En vivo" for p in self.panels.values())
+        text = (
+            "Conectando al Wi-Fi del procesador…"
+            if self.waiting_for_wifi and not live
+            else f"{live} de 4 cámaras en vivo"
+        )
+        if self.live_count.text() != text:
+            self.live_count.setText(text)
+        label = (
+            "Detener cámaras" if self.active or self.waiting_for_wifi else "Activar las 4 cámaras"
+        )
+        if self.group_button.text() != label:
+            self.group_button.setText(label)
+
+    def toggle_all(self):
+        if not self.active and not self.waiting_for_wifi:
+            self.activate_all()
+            return
+        self._end_wifi_join()
+        for access in tuple(self.active):
+            self.stop(access)
+        self.update_group_controls()
 
     def _end_wifi_join(self):
         self.wifi_join.cancel()
-        self.wireless.setEnabled(True)
-        self.wireless.setText(WIFI_BUTTON)
+        for access in self.waiting_for_wifi:
+            self.idle(access)
+        self.waiting_for_wifi.clear()
         self.network_help.hide()
 
     def _wifi_joined(self, success):
+        waiting = tuple(self.waiting_for_wifi)
         self._end_wifi_join()
         if success:
-            self.configure_wifi_cameras()
+            for access in waiting:
+                self.start(access)
         else:
             self.network_help.setText(
                 f"Windows no pudo conectarse a {PRESENTATION_SSID}. "
-                "Selecciona esa red en Wi-Fi de Windows y vuelve a pulsar el botón."
+                "Comprueba que el procesador esté encendido y vuelve a activar las cámaras."
             )
             self.network_help.show()
+        self.update_group_controls()
 
     def configure_wifi_cameras(self):
+        self._end_wifi_join()
         for access, url in PRESENTATION_STREAMS.items():
             if self.urls.get(access) != url:
                 self.stop(access)
         self.urls.update(PRESENTATION_STREAMS)
         self.save()
-        for access in PRESENTATION_STREAMS:
-            self.retry_at.pop(self.urls[access], None)
-            if access not in self.active:
-                self.start(access)
+        self.activate_all()
 
     def configure_usb_cameras(self):
         from PySide6.QtSerialPort import QSerialPortInfo
@@ -360,6 +414,7 @@ class CameraCentral(QDialog):
             key=lambda name: int(name[3:]),
         )
         if len(cameras) != 4:
+            self.update_group_controls()
             QMessageBox.information(
                 self,
                 "Cámaras USB",
@@ -382,10 +437,7 @@ class CameraCentral(QDialog):
         self.retry_at.clear()
         self.timer.stop()
         for access in tuple(self.active):
-            self.active.discard(access)
-            stream = self.streams.get(self.urls.get(access))
-            if stream:
-                stream.stopping.set()
+            self.stop(access)
         for stream in self.streams.values():
             if hasattr(stream, "wait") and stream.isRunning():
                 stream.wait(3000)
@@ -593,6 +645,10 @@ class CameraCentral(QDialog):
         self.urls[dest] = self.urls.pop(source)
         self.idle(source)
         self.idle(dest)
+        if source in self.waiting_for_wifi:
+            self.waiting_for_wifi.remove(source)
+            self.waiting_for_wifi.add(dest)
+            self.panels[dest].status("Esperando Wi-Fi…", "Cancelar")
         if running:
             self.start(dest)
         self.save()
@@ -600,7 +656,7 @@ class CameraCentral(QDialog):
     def toggle(self, access):
         if access not in self.urls:
             self.configure(access)
-        elif access in self.active:
+        elif access in self.active or access in self.waiting_for_wifi:
             self.stop(access)
         else:
             self.start(access)
@@ -609,8 +665,13 @@ class CameraCentral(QDialog):
         self.active.add(access)
         self.panels[access].status("Conectando…", "Desconectar")
         self.timer.start()
+        self.update_group_controls()
 
     def stop(self, access):
+        if access in self.waiting_for_wifi:
+            self.waiting_for_wifi.remove(access)
+            if not self.waiting_for_wifi:
+                self.wifi_join.cancel()
         self.active.discard(access)
         self.retry_at.pop(self.urls.get(access), None)
         stream = self.streams.get(self.urls.get(access))
@@ -619,6 +680,7 @@ class CameraCentral(QDialog):
         if not self.active and not self.streams:
             self.timer.stop()
         self.idle(access)
+        self.update_group_controls()
 
     def refresh(self):
         for url, stream in list(self.streams.items()):
@@ -659,7 +721,7 @@ class CameraCentral(QDialog):
                 )
                 panel.video.display(image.copy())
                 panel.state.setText("En vivo")
-                panel.connect_button.setText("Desconectar")
+                panel.connection_action.setText("Desconectar")
                 panel.state.setToolTip("")
                 panel.connection_help.clear()
                 panel.connection_help.hide()
@@ -687,6 +749,7 @@ class CameraCentral(QDialog):
                 and monotonic() - self.north_frame.timestamp > 2
             ):
                 panel.help.setText("Lectura vencida. Se usan las filas simuladas.")
+        self.update_group_controls()
         if not self.active and not self.streams:
             self.timer.stop()
 

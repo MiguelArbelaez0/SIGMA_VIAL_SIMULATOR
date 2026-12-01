@@ -67,6 +67,7 @@ class WifiPanel(QGroupBox):
         )
         self.camera_mode.toggled.connect(self._camera_mode_changed)
         self.calibrate_cameras = QPushButton("Calibrar cámaras con las vías vacías")
+        self.calibrate_cameras.hide()
         self.calibrate_cameras.setEnabled(False)
         self.calibrate_cameras.clicked.connect(self.request_camera_calibration)
         self.sent = QLabel()
@@ -221,6 +222,7 @@ class WifiPanel(QGroupBox):
         return None
 
     def _camera_mode_changed(self, enabled):
+        self.calibrate_cameras.setVisible(enabled)
         self.calibrate_cameras.setEnabled(self.ready and enabled and self.pending is None)
 
     def request_camera_calibration(self):

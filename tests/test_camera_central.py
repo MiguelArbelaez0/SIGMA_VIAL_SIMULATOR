@@ -3,10 +3,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QPushButton
 
 from sigma_vial.domain.scenario import Access
 from sigma_vial.presentation.camera_central import CameraCentral, camera_url
+from sigma_vial.presentation.camera_wifi_join import CameraWifiJoin
+from sigma_vial.presentation.main_window import MainWindow
+
+
+@pytest.fixture
+def wifi_disponible(monkeypatch):
+    monkeypatch.setattr(CameraWifiJoin, "start", lambda join: join.finished.emit(True))
 
 
 @contextmanager
@@ -134,7 +142,7 @@ def test_camera_address_validation():
             camera_url(value)
 
 
-def test_wifi_preset_saves_each_access_and_starts_all_four(qtbot, tmp_path):
+def test_wifi_preset_saves_each_access_and_starts_all_four(qtbot, tmp_path, wifi_disponible):
     settings = QSettings(str(tmp_path / "wifi.ini"), QSettings.Format.IniFormat)
     center = CameraCentral(None, settings)
     qtbot.addWidget(center)
@@ -153,7 +161,9 @@ def test_wifi_preset_saves_each_access_and_starts_all_four(qtbot, tmp_path):
     assert restored.urls == expected
 
 
-def test_wifi_camera_decodes_frames_while_other_accesses_are_offline(monkeypatch, qtbot, tmp_path):
+def test_wifi_camera_decodes_frames_while_other_accesses_are_offline(
+    monkeypatch, qtbot, tmp_path, wifi_disponible
+):
     from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
 
     settings = QSettings(str(tmp_path / "cameras.ini"), QSettings.Format.IniFormat)
@@ -179,6 +189,24 @@ def test_wifi_camera_decodes_frames_while_other_accesses_are_offline(monkeypatch
         center.close()
 
 
+def test_group_start_keeps_saved_usb_ports_and_moved_wifi_cameras(qtbot, tmp_path, wifi_disponible):
+    from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
+
+    settings = QSettings(str(tmp_path / "mixed.ini"), QSettings.Format.IniFormat)
+    center = CameraCentral(None, settings)
+    qtbot.addWidget(center)
+    north, south, east, west = Access
+    center.urls = {
+        north: "COM9",
+        south: PRESENTATION_STREAMS[west],
+        west: PRESENTATION_STREAMS[south],
+    }
+    expected = {**center.urls, east: PRESENTATION_STREAMS[east]}
+    center.activate_all()
+    assert center.urls == expected and center.active == set(Access)
+    center.close()
+
+
 def test_wifi_camera_recovers_after_live_stream_closes(monkeypatch):
     from sigma_vial.infrastructure import wifi_camera
 
@@ -192,13 +220,17 @@ def test_wifi_camera_recovers_after_live_stream_closes(monkeypatch):
     assert list(frames) == []
 
 
-def test_four_wifi_panels_recover_a_late_camera_without_another_click(monkeypatch, qtbot, tmp_path):
+def test_one_click_from_dashboard_recovers_a_late_camera(
+    monkeypatch, qtbot, tmp_path, wifi_disponible
+):
     from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
     from sigma_vial.presentation import camera_central
 
     settings = QSettings(str(tmp_path / "arrival.ini"), QSettings.Format.IniFormat)
-    center = CameraCentral(None, settings)
-    qtbot.addWidget(center)
+    monkeypatch.setattr(camera_central, "QSettings", lambda *_: settings)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
     monkeypatch.setattr(camera_central, "WIFI_RETRY_SECONDS", 0.15)
     with ExitStack() as servers:
         for access, color in zip(Access, (50, 100, 150, 200), strict=True):
@@ -207,8 +239,11 @@ def test_four_wifi_panels_recover_a_late_camera_without_another_click(monkeypatc
             if access is Access.SOUTH:
                 south = server
                 south.offline.set()
-        center.configure_wifi_cameras()
+        view = window.findChild(QPushButton, "openCameraCentral")
+        qtbot.mouseClick(view, Qt.MouseButton.LeftButton)
+        center = window.camera_central
         try:
+            assert center.isVisible()
             qtbot.waitUntil(lambda: center.panels[Access.SOUTH].state.text() == "Sin señal")
             assert center.panels[Access.SOUTH].video.image.isNull()
             south.offline.clear()
@@ -216,11 +251,23 @@ def test_four_wifi_panels_recover_a_late_camera_without_another_click(monkeypatc
                 lambda: all(panel.state.text() == "En vivo" for panel in center.panels.values()),
                 timeout=7000,
             )
+            assert center.live_count.text() == "4 de 4 cámaras en vivo"
+            streams = center.streams.copy()
+            center.focus_camera(Access.NORTH)
+            center.showMinimized()
+            view.click()
+            assert not center.isMinimized() and center.streams == streams
+            assert center.focused is None and all(p.isVisible() for p in center.panels.values())
             for access, color in zip(Access, (50, 100, 150, 200), strict=True):
                 assert abs(center.panels[access].video.image.pixelColor(119, 40).red() - color) < 8
             center.toggle(Access.SOUTH)
             assert Access.SOUTH not in center.active
             assert center.panels[Access.SOUTH].state.text() == "Desconectada"
+            center.group_button.click()
+            assert not center.active and center.live_count.text() == "0 de 4 cámaras en vivo"
+            center.close()
+            view.click()
+            qtbot.waitUntil(lambda: center.live_count.text() == "4 de 4 cámaras en vivo")
         finally:
             center.close()
 
@@ -233,12 +280,16 @@ def test_windows_wifi_button_waits_for_confirmed_network(monkeypatch, qtbot, tmp
     qtbot.addWidget(center)
     monkeypatch.setattr(camera_central.sys, "platform", "win32")
     monkeypatch.setattr(center.wifi_join, "start", lambda: None)
-    center.wireless.click()
-    assert not center.active and not center.wireless.isEnabled()
+    center.group_button.click()
+    assert not center.active and center.waiting_for_wifi == set(Access)
     center.wifi_join.finished.emit(False)
-    assert not center.active and center.wireless.isEnabled()
+    assert not center.active and not center.waiting_for_wifi
     assert not center.network_help.isHidden()
-    center.wireless.click()
+    center.group_button.click()
+    center.group_button.click()
+    center.wifi_join.finished.emit(True)
+    assert not center.active and not center.waiting_for_wifi
+    center.group_button.click()
     center.wifi_join.finished.emit(True)
     assert center.active == set(Access) and center.network_help.isHidden()
     center.close()

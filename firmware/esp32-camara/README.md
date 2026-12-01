@@ -15,7 +15,7 @@ Para la presentación USB, conecta ambas placas al PC. En **Cambiar dirección**
 ### Cámaras alimentadas desde el enchufe
 
 1. Conecta el procesador al PC por USB y alimenta las cámaras. Cada placa con su perfil de acceso se une a la red del procesador.
-2. En SIGMA VIAL abre **Central de Monitoreo → Conectar las cuatro cámaras por Wi-Fi**. En Windows el botón conecta el PC a **SIGMA-VIAL-Prueba-cf98** mediante su perfil guardado. La primera vez en otro PC, guarda la red desde el menú Wi-Fi de Windows. El procesador admite las cuatro cámaras y el PC al mismo tiempo.
+2. En la pantalla principal de SIGMA VIAL pulsa **Ver las 4 cámaras**. Este botón abre la Central e inicia los cuatro videos. En Windows usa el perfil guardado **SIGMA-VIAL-Prueba-cf98** para las cámaras de presentación. Si antes guardaste otras fuentes, puedes elegir **Ajustes → Usar las cámaras Wi-Fi del procesador**. La primera vez en otro PC, guarda la red desde el menú Wi-Fi de Windows.
 3. La Central guarda la dirección de cada acceso y muestra **En vivo** cuando recibe video. Si una cámara arranca tarde o pierde señal, su tarjeta muestra **Sin señal** y vuelve a buscar imágenes automáticamente. **Detener reintentos** cancela la búsqueda de ese acceso. El panel del procesador sigue usando COM3 en este equipo.
 
 | Acceso | Perfil grabado | URL de video |
@@ -25,7 +25,7 @@ Para la presentación USB, conecta ambas placas al PC. En **Cambiar dirección**
 | Oriente | `presentacion_oriente` | `http://192.168.4.242/stream` |
 | Occidente | `presentacion_occidente` | `http://192.168.4.243/stream` |
 
-Al terminar puedes volver al Wi-Fi habitual de Windows. Si las cuatro cámaras tienen conexión USB de datos al PC, la opción **Detectar y conectar las cuatro cámaras USB** permite verlas por el multipuerto.
+Al terminar puedes volver al Wi-Fi habitual de Windows. Para usar el multipuerto, elige **Ajustes → Detectar y conectar las cuatro cámaras USB**.
 
 La asignación de pines corresponde al [ejemplo CameraWebServer de Freenove](https://github.com/Freenove/Freenove_ESP32_WROVER_Board/tree/main/C/Sketches/Sketch_06.1_CameraWebServer).
 

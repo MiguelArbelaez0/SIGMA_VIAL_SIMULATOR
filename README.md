@@ -536,10 +536,9 @@ conservación de objetos estáticos. Esto no es una validación de cámaras fís
 ## Central de Monitoreo de cámaras Wi-Fi
 
 1. En Windows, abre PowerShell en la raíz del repositorio. La central reutiliza OpenCV del extra de visión. Para instalarlo en el entorno del proyecto ejecuta `.\.venv\Scripts\python.exe -m pip install -e ".[vision]"`. Abre SIGMA VIAL con `.\.venv\Scripts\python.exe -m sigma_vial`.
-2. Alimenta la cámara y conecta el PC a una red desde la que puedas abrir su transmisión HTTP. Pulsa **Central de Monitoreo** en la ventana principal. Los paneles superiores son **Norte** y **Sur**. Los inferiores son **Oriente** y **Occidente**.
-3. En el acceso elegido pulsa **Configurar cámara**. Confirma la sugerencia `http://172.20.10.2/stream` o escribe la URL de video HTTP(S) de tu cámara. **Aceptar** guarda la asignación en este PC e inicia la conexión. **En vivo** aparece al decodificar video. Si la cámara pierde señal, se retira la imagen y aparece **Reintentar**.
-4. Repite el paso anterior en cada acceso cuando tengas las otras cámaras. En **Opciones** puedes editar la URL, mover la cámara a un acceso libre o quitar la asignación. **Desconectar** conserva la URL. Al volver a abrir la central, pulsa **Conectar** en los accesos que quieras ver.
-5. Usa **Ampliar** y **Volver a la cuadrícula** para cambiar de vista. Cerrar la central detiene las transmisiones. Desde la misma ventana puedes abrir **Monitoreo simulado y laboratorio de visión**.
+2. Alimenta el procesador y las cámaras. Pulsa **Ver las 4 cámaras** en la pantalla principal. La Central se abre, recupera las asignaciones guardadas y empieza a buscar los cuatro videos. En el primer uso toma las direcciones de Norte, Sur, Oriente y Occidente del [perfil de presentación](firmware/esp32-camara/README.md#cámaras-alimentadas-desde-el-enchufe). Windows se conecta a la red del procesador mediante su perfil Wi-Fi guardado.
+3. El contador indica cuántas cámaras están enviando imagen. Cada acceso muestra **En vivo** al recibir video. Una cámara de presentación que arranque tarde se incorpora automáticamente. Puedes minimizar la Central y seguir con la simulación. **Detener cámaras** o cerrar la Central detiene los videos.
+4. Para ver un acceso en grande, pulsa **Ampliar**. Para cambiar una dirección usa **Opciones** en la tarjeta. En **Ajustes** también están las cámaras USB y el laboratorio de visión.
 
 Las cámaras HTTP permiten ver video. Para ver cámaras y procesador por Wi-Fi al mismo tiempo, el PC necesita una ruta de red hacia cada dispositivo.
 
@@ -547,7 +546,7 @@ En este PC, al pulsar **Conectar al ESP32** para la IP de presentación, si fall
 
 ## Presentación por USB directo
 
-Conecta las cuatro cámaras y el procesador al PC por USB, y cierra los monitores serie. Pulsa **Conectar al ESP32** para el procesador. En **Central de Monitoreo**, pulsa **Configurar las cuatro cámaras USB conectadas**. SIGMA VIAL asigna por número de puerto, en orden, una cámara a Norte, Sur, Oriente y Occidente. En este PC se detectaron COM9, COM10, COM11 y COM12 como cámaras, y COM3 como procesador. Las cámaras guardadas se conectan al abrir la central. La función de medición de fila y autoalineación sigue disponible solo en Norte. [Firmware y protocolo de la cámara USB](firmware/esp32-camara/README.md).
+Conecta las cuatro cámaras y el procesador al PC por USB, y cierra los monitores serie. Pulsa **Conectar al ESP32** para el procesador. Para configurar las cámaras USB por primera vez, abre **Ver las 4 cámaras → Ajustes → Detectar y conectar las cuatro cámaras USB**. SIGMA VIAL asigna por número de puerto, en orden, una cámara a Norte, Sur, Oriente y Occidente. En este PC se detectaron COM9, COM10, COM11 y COM12 como cámaras, y COM3 como procesador. En adelante basta con pulsar **Ver las 4 cámaras**. La función de medición de fila y autoalineación sigue disponible solo en Norte. [Firmware y protocolo de la cámara USB](firmware/esp32-camara/README.md).
 
 ### Medir la fila de Norte con la cámara
 

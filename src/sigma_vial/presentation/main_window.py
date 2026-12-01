@@ -454,7 +454,11 @@ class MainWindow(QMainWindow):
         row.addWidget(self.speed)
         self.clock_label = text_label("Reloj simulado: 00:00:00", "clock")
         row.addWidget(self.clock_label, 1)
-        monitoring = QPushButton("Central de Monitoreo")
+        monitoring = QPushButton("Ver las 4 cámaras")
+        monitoring.setObjectName("openCameraCentral")
+        monitoring.setToolTip(
+            "Abrir la Central de Monitoreo e iniciar el video de los cuatro accesos"
+        )
         monitoring.clicked.connect(self._open_camera_central)
         row.addWidget(monitoring)
         return bar
@@ -872,6 +876,7 @@ class MainWindow(QMainWindow):
             self.camera_central.show()
         self.camera_central.raise_()
         self.camera_central.activateWindow()
+        self.camera_central.activate_all()
 
     def _open_monitoring(self):
         from sigma_vial.presentation.monitoring import MonitoringCenter
