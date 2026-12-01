@@ -213,9 +213,10 @@ void setup() {
 #ifdef SIGMA_DEMO_AP
     WiFi.persistent(false);
     WiFi.mode(WIFI_AP);
-    const bool apStarted = WiFi.softAP(SIGMA_AP_SSID, SIGMA_AP_PASSWORD, 1, false, 4);
-    Serial.printf("AP start=%s IP=%s clientes=4\n", apStarted ? "OK" : "ERROR",
-                  WiFi.softAPIP().toString().c_str());
+    constexpr unsigned maxStations = CameraPipeline::cameraCount + 1;  // Cuatro cámaras y el PC.
+    const bool apStarted = WiFi.softAP(SIGMA_AP_SSID, SIGMA_AP_PASSWORD, 1, false, maxStations);
+    Serial.printf("AP start=%s IP=%s max_clientes=%u\n", apStarted ? "OK" : "ERROR",
+                  WiFi.softAPIP().toString().c_str(), maxStations);
 #else
     if (SIGMA_WIFI_PASSWORD[0]) {
         WiFi.persistent(false);

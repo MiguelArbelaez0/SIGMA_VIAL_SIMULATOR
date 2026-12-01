@@ -8,11 +8,24 @@ El entorno alternativo `presentacion` conecta la cámara al punto de acceso del 
 
 Para la integración de cuatro cámaras, cada entorno `presentacion_norte`, `presentacion_sur`, `presentacion_oriente` y `presentacion_occidente` asigna un identificador de acceso. Estas variantes mantienen la transmisión JPEG por USB para que SIGMA VIAL muestre cada video y, en paralelo, se conectan al punto de acceso del procesador para enviarle un fotograma QVGA por TCP al puerto `5051` cada 1,6 segundos, con los accesos escalonados para evitar colisiones. El procesador estima las cuatro colas; el PC no participa en el análisis de imagen. Carga cada entorno en la placa que corresponde al acceso. El PC puede seguir conectado por USB al procesador, sin unirse a la red de las cámaras.
 
-Para instalar, identifica el puerto con `pio device list` antes y después de desconectar solo el USB de la cámara. Con la placa reconectada y el monitor cerrado, usa `pio run -t upload --upload-port PUERTO` sustituyendo PUERTO por el puerto verificado. En las variantes inalámbricas el monitor a 115200 baudios anuncia la IP asignada por DHCP y la URL del video.
+Para instalar, identifica el puerto con `pio device list` antes y después de desconectar solo el USB de la cámara. Con la placa reconectada y el monitor cerrado, usa `pio run -e ENTORNO -t upload --upload-port PUERTO` con el entorno del acceso y el puerto verificado. Los cuatro perfiles por acceso anuncian su IP fija y su URL de video en el monitor a 460800 baudios.
 
 Para la presentación USB, conecta ambas placas al PC. En **Cambiar dirección** introduce el puerto del procesador (`COM3` en el equipo verificado). En **Central de Monitoreo → Norte → Opciones → Editar URL** introduce solo el puerto de la cámara (`COM4`). SIGMA VIAL recuerda ambos valores.
 
-En el flujo de cuatro cámaras, alimenta el procesador y conecta sus USB al PC. Conecta las cuatro cámaras por USB al mismo PC/hub y configura sus cuatro puertos en **Central de Monitoreo → Detectar y conectar las cuatro cámaras USB**. El procesador crea la red privada **SIGMA-VIAL-Prueba-cf98** y las cámaras se conectan a ella como clientes. El PC no tiene que cambiar de red: SIGMA VIAL muestra cada cámara por USB y conversa con el procesador por su puerto USB. Así el punto de acceso queda disponible para las cuatro cámaras.
+### Cámaras alimentadas desde el enchufe
+
+1. Conecta el procesador al PC por USB y alimenta las cámaras. Cada placa con su perfil de acceso se une a la red del procesador.
+2. En Windows conecta el Wi-Fi del PC a **SIGMA-VIAL-Prueba-cf98**. El procesador admite las cuatro cámaras y el PC al mismo tiempo.
+3. En SIGMA VIAL abre **Central de Monitoreo → Conectar las cuatro cámaras por Wi-Fi**. La Central guarda las direcciones siguientes y muestra **En vivo** al recibir imágenes de cada acceso. El panel del procesador sigue usando COM3 en este equipo.
+
+| Acceso | Perfil grabado | URL de video |
+| --- | --- | --- |
+| Norte | `presentacion_norte` | `http://192.168.4.240/stream` |
+| Sur | `presentacion_sur` | `http://192.168.4.241/stream` |
+| Oriente | `presentacion_oriente` | `http://192.168.4.242/stream` |
+| Occidente | `presentacion_occidente` | `http://192.168.4.243/stream` |
+
+Al terminar puedes volver al Wi-Fi habitual de Windows. Si las cuatro cámaras tienen conexión USB de datos al PC, la opción **Detectar y conectar las cuatro cámaras USB** permite verlas por el multipuerto.
 
 La asignación de pines corresponde al [ejemplo CameraWebServer de Freenove](https://github.com/Freenove/Freenove_ESP32_WROVER_Board/tree/main/C/Sketches/Sketch_06.1_CameraWebServer).
 

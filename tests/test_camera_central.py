@@ -130,6 +130,25 @@ def test_camera_address_validation():
             camera_url(value)
 
 
+def test_wifi_preset_saves_each_access_and_starts_all_four(qtbot, tmp_path):
+    settings = QSettings(str(tmp_path / "wifi.ini"), QSettings.Format.IniFormat)
+    center = CameraCentral(None, settings)
+    qtbot.addWidget(center)
+    center.urls = {Access.NORTH: "COM9", Access.WEST: "http://192.168.4.240/stream"}
+    center.configure_wifi_cameras()
+    expected = {
+        access: f"http://192.168.4.{suffix}/stream"
+        for access, suffix in zip(Access, (240, 241, 242, 243), strict=True)
+    }
+    assert center.urls == expected
+    assert center.active == set(expected)
+    assert all(panel.state.text() == "Conectando…" for panel in center.panels.values())
+    center.close()
+    restored = CameraCentral(None, settings)
+    qtbot.addWidget(restored)
+    assert restored.urls == expected
+
+
 def test_usb_timeout_explains_how_to_recover(monkeypatch):
     from sigma_vial.infrastructure import live_stream
 

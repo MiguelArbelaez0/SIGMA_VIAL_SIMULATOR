@@ -28,6 +28,13 @@ from sigma_vial.infrastructure.north_alignment import NorthAlignment, same_guide
 from sigma_vial.infrastructure.usb_camera import NorthCalibration, com_port
 
 SUGGESTED_URL = "http://172.20.10.2/stream"
+PRESENTATION_STREAMS = {
+    Access.NORTH: "http://192.168.4.240/stream",
+    Access.SOUTH: "http://192.168.4.241/stream",
+    Access.EAST: "http://192.168.4.242/stream",
+    Access.WEST: "http://192.168.4.243/stream",
+}
+
 CENTRAL_STYLE = """
 QDialog#cameraCentral { background: #101d2c; }
 QFrame#cameraPanel { background: #203247; border: 1px solid #64788d; border-radius: 8px; }
@@ -280,7 +287,13 @@ class CameraCentral(QDialog):
         layout.addWidget(lab)
         self.configure_all = QPushButton("Detectar y conectar las cuatro cámaras USB")
         self.configure_all.clicked.connect(self.configure_usb_cameras)
-        layout.addWidget(self.configure_all)
+        connections = QHBoxLayout()
+        connections.addWidget(self.configure_all)
+        wireless = QPushButton("Conectar las cuatro cámaras por Wi-Fi")
+        wireless.setToolTip("Conecta el PC al Wi-Fi del procesador para ver los cuatro accesos.")
+        wireless.clicked.connect(self.configure_wifi_cameras)
+        connections.addWidget(wireless)
+        layout.addLayout(connections)
         for index, access in enumerate(Access):
             panel = self.panels[access] = CameraPanel(self, access)
             self.grid.addWidget(panel, index // 2, index % 2)
@@ -289,6 +302,16 @@ class CameraCentral(QDialog):
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.refresh)
         QApplication.instance().aboutToQuit.connect(self.close)
+
+    def configure_wifi_cameras(self):
+        for access, url in PRESENTATION_STREAMS.items():
+            if self.urls.get(access) != url:
+                self.stop(access)
+        self.urls.update(PRESENTATION_STREAMS)
+        self.save()
+        for access in PRESENTATION_STREAMS:
+            if access not in self.active:
+                self.start(access)
 
     def configure_usb_cameras(self):
         from PySide6.QtSerialPort import QSerialPortInfo
