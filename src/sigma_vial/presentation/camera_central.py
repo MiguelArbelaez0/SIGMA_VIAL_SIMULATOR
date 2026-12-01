@@ -2,6 +2,7 @@
 
 import json
 import sys
+from dataclasses import replace
 from time import monotonic
 
 from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, QTimer, QUrl, Signal
@@ -24,10 +25,11 @@ from PySide6.QtWidgets import (
 )
 
 from sigma_vial.domain.scenario import Access
+from sigma_vial.infrastructure.camera_analysis import CameraAnalysis
 from sigma_vial.infrastructure.live_stream import LiveStream
 from sigma_vial.infrastructure.north_alignment import NorthAlignment, same_guides
 from sigma_vial.infrastructure.presentation_wifi import PRESENTATION_SSID
-from sigma_vial.infrastructure.usb_camera import NorthCalibration, com_port
+from sigma_vial.infrastructure.usb_camera import NorthCalibration, camera_ports, com_port
 from sigma_vial.infrastructure.wifi_camera import (
     CAMPUS_STREAMS,
     PRESENTATION_STREAMS,
@@ -164,6 +166,8 @@ class CameraPanel(QFrame):
         self.video = VideoDisplay()
         self.state = QLabel()
         self.state.setObjectName("cameraState")
+        self.transport = QLabel()
+        self.transport.setObjectName("northHelp")
         self.connection_help = QLabel()
         self.connection_help.setObjectName("cameraConnectionHelp")
         self.connection_help.setWordWrap(True)
@@ -194,21 +198,17 @@ class CameraPanel(QFrame):
         layout.setContentsMargins(12, 10, 12, 12)
         header = QHBoxLayout()
         header.addWidget(title, 1)
+        header.addWidget(self.transport)
         header.addWidget(self.state)
         layout.addLayout(header)
         layout.addWidget(self.video, 1)
         layout.addLayout(controls)
         layout.addWidget(self.connection_help)
+        self.recognized = QLabel()
+        self.recognized.setObjectName("northHelp")
+        layout.addWidget(self.recognized)
+        self.recognized.hide()
         if access is Access.NORTH:
-            self.recognize = QCheckBox("Identificar vehículos en el video")
-            self.recognize.setEnabled(False)
-            self.recognize.toggled.connect(central.toggle_recognition)
-            self.recognized = QLabel()
-            self.recognized.setObjectName("northHelp")
-            self.recognized.setWordWrap(True)
-            layout.addWidget(self.recognize)
-            layout.addWidget(self.recognized)
-            self.recognized.hide()
             self.detect = QCheckBox("Medir la fila con esta cámara")
             self.detect.setEnabled(False)
             self.detect.toggled.connect(central.toggle_detection)
@@ -243,11 +243,13 @@ class CameraPanel(QFrame):
         self.connection_help.setText(detail)
         self.connection_help.setVisible(bool(detail))
         if text != "En vivo":
+            self.transport.clear()
             self.video.display(QImage())
 
 
 class CameraCentral(QDialog):
     openLaboratory = Signal()
+    analysisChanged = Signal(str)
 
     def __init__(self, owner, settings=None, *, north_scene=None, north_clear=lambda: True):
         super().__init__(owner)
@@ -258,7 +260,9 @@ class CameraCentral(QDialog):
         self.resize(1024, 700)
         self.settings = settings if settings is not None else QSettings("SIGMA VIAL", "Cámaras")
         self.wifi_preset = (
-            CAMPUS_STREAMS if self.settings.value("red_wifi") == "ceipa" else PRESENTATION_STREAMS
+            PRESENTATION_STREAMS
+            if self.settings.value("red_wifi") == "presentacion"
+            else CAMPUS_STREAMS
         )
         self.urls = {}
         try:
@@ -277,13 +281,15 @@ class CameraCentral(QDialog):
         self.waiting_for_wifi = set()
         self.next_wifi_check = None
         self.streams = {}
+        self.campus_ports = {}
         self.retry_at = {}
         self.wifi_join = CameraWifiJoin(self)
         self.wifi_join.finished.connect(self._wifi_joined)
         self.panels = {}
         self.focused = None
         self.north_token = None
-        self.recognition_token = None
+        self.analysis = CameraAnalysis()
+        self.analysis_summary = ""
         self.north_frame = None
         self.north_scene = north_scene
         self.north_clear = north_clear
@@ -291,12 +297,15 @@ class CameraCentral(QDialog):
         self.markers = []
         self.candidate = None
         self.stable_frames = 0
-        self.missing_counts = 0
         layout = QVBoxLayout(self)
         toolbar = QHBoxLayout()
         self.live_count = QLabel("0 de 4 cámaras en vivo")
         self.live_count.setObjectName("liveCount")
         toolbar.addWidget(self.live_count, 1)
+        self.analyze = QCheckBox("Analizar tráfico en el PC")
+        self.analyze.setChecked(True)
+        self.analyze.toggled.connect(self.reset_analysis)
+        toolbar.addWidget(self.analyze)
         self.group_button = QPushButton("Activar las 4 cámaras")
         self.group_button.clicked.connect(self.toggle_all)
         toolbar.addWidget(self.group_button)
@@ -337,6 +346,10 @@ class CameraCentral(QDialog):
         QApplication.instance().aboutToQuit.connect(self.close)
 
     def activate_all(self):
+        if self.wifi_preset is CAMPUS_STREAMS:
+            ports = camera_ports()
+            if len(ports) == len(Access):
+                self.campus_ports = dict(zip(CAMPUS_STREAMS.values(), ports, strict=True))
         if self.focused is not None:
             self.focus_camera(self.focused)
         self.network_help.hide()
@@ -440,17 +453,8 @@ class CameraCentral(QDialog):
         self.activate_all()
 
     def configure_usb_cameras(self):
-        from PySide6.QtSerialPort import QSerialPortInfo
-
         self._end_wifi_join()
-        cameras = sorted(
-            (
-                port.portName()
-                for port in QSerialPortInfo.availablePorts()
-                if port.vendorIdentifier() == 0x1A86 and port.productIdentifier() == 0x7523
-            ),
-            key=lambda name: int(name[3:]),
-        )
+        cameras = camera_ports()
         if len(cameras) != 4:
             self.update_group_controls()
             QMessageBox.information(
@@ -460,15 +464,13 @@ class CameraCentral(QDialog):
                 "Conecta las cuatro y vuelve a intentarlo.",
             )
             return
-        for access, port in zip(Access, cameras, strict=True):
-            self.assign(access, port)
-        QMessageBox.information(
-            self,
-            "Cámaras USB configuradas",
-            "\n".join(
-                f"{access.value}: {port}" for access, port in zip(Access, cameras, strict=True)
-            ),
-        )
+        assignments = dict(zip(Access, cameras, strict=True))
+        for access, port in assignments.items():
+            if self.urls.get(access) != port:
+                self.stop(access)
+        self.urls.update(assignments)
+        self.save()
+        self.activate_all()
 
     def closeEvent(self, event):
         self._end_wifi_join()
@@ -481,13 +483,16 @@ class CameraCentral(QDialog):
                 # La resolución de nombres del campus puede durar más que una lectura HTTP.
                 stream.wait()
         self.streams.clear()
+        self.analysis.close()
+        self.analysis = CameraAnalysis()
         super().closeEvent(event)
 
     def idle(self, access):
         panel = self.panels[access]
+        self.analysis.discard(access)
+        panel.video.vehicles = ()
+        panel.recognized.hide()
         if access is Access.NORTH:
-            panel.recognize.setChecked(False)
-            panel.recognize.setEnabled(False)
             panel.detect.setChecked(False)
             panel.detect.setEnabled(False)
         if access in self.urls:
@@ -495,24 +500,64 @@ class CameraCentral(QDialog):
         else:
             panel.status("Sin configurar", "Configurar cámara", False)
 
-    def toggle_recognition(self, enabled):
-        panel = self.panels[Access.NORTH]
-        self.recognition_token = object() if enabled else None
-        stream = self.streams.get(self.urls.get(Access.NORTH))
-        if stream:
-            stream.recognition_token = self.recognition_token
-        panel.video.vehicles = ()
-        panel.video.update()
-        panel.recognized.setText("Buscando vehículos en el video…")
-        panel.recognized.setVisible(enabled)
+    def reset_analysis(self):
+        for access, panel in self.panels.items():
+            self.analysis.discard(access)
+            panel.video.vehicles = ()
+            panel.recognized.hide()
+            panel.video.update()
+        self.north_frame = None
+        self.panels[Access.NORTH].detect.setChecked(False)
+        self.update_analysis_summary()
+
+    def camera_counts(self):
+        counts = {}
+        for access in self.active:
+            reading = self.analysis.current(access)
+            if reading is None or reading.stopped is None:
+                continue
+            if access is Access.NORTH and self.panels[access].detect.isChecked():
+                observation = self.north_observation()
+                if observation:
+                    counts[access] = observation[1]
+            else:
+                counts[access] = len(reading.stopped)
+        return counts
+
+    def camera_axis(self):
+        counts = self.camera_counts()
+        if len(counts) != len(Access):
+            return None
+        ns = counts[Access.NORTH] + counts[Access.SOUTH]
+        ew = counts[Access.EAST] + counts[Access.WEST]
+        return "ns" if ns > ew else "ew" if ew > ns else None
+
+    def update_analysis_summary(self):
+        counts = self.camera_counts()
+        if counts:
+            detail = " · ".join(f"{a.value} {counts.get(a, '—')}" for a in Access)
+            summary = f"Vehículos detenidos según el PC · {detail}"
+            if len(counts) == len(Access):
+                axis = self.camera_axis()
+                if axis == "ns":
+                    result = "Mayor fila en Norte–Sur."
+                elif axis == "ew":
+                    result = "Mayor fila en Oriente–Occidente."
+                else:
+                    result = "Empate entre los dos ejes." if any(counts.values()) else "Sin fila."
+                summary += f"\n{result}"
+        else:
+            summary = "Procesamiento en este PC · Esperando imágenes."
+        if not self.analyze.isChecked():
+            summary = "Análisis de tráfico en pausa."
+        if summary != self.analysis_summary:
+            self.analysis_summary = summary
+            self.analysisChanged.emit(summary)
 
     def toggle_detection(self, enabled):
         self.stop_alignment()
         panel = self.panels[Access.NORTH]
         self.north_token = self.north_frame = None
-        stream = self.streams.get(self.urls.get(Access.NORTH))
-        if stream is not None:
-            stream.north_token = None
         panel.video.guides = enabled
         panel.video.picking = False
         if len(panel.video.points) != 4:
@@ -550,19 +595,12 @@ class CameraCentral(QDialog):
         self.markers.clear()
         self.alignment = self.candidate = None
         self.stable_frames = 0
-        self.missing_counts = 0
 
-    def align_frame(self, panel, stream, frame):
+    def align_frame(self, panel, frame):
         points = self.alignment.locate(frame.pixels)
         if self.north_token and same_guides(self.north_token.points, points):
-            if frame.north_token is not self.north_token:
-                return
-            self.missing_counts = self.missing_counts + 1 if frame.north_count is None else 0
-            if self.missing_counts < 3 or not self.north_clear():
-                return
-            self.candidate = None
-        self.missing_counts = 0
-        self.north_token = self.north_frame = stream.north_token = None
+            return
+        self.north_token = self.north_frame = None
         panel.video.guides = False
         if points is None or not self.north_clear():
             self.candidate = None
@@ -586,9 +624,6 @@ class CameraCentral(QDialog):
     def mark_lanes(self):
         self.stop_alignment()
         panel = self.panels[Access.NORTH]
-        stream = self.streams.get(self.urls.get(Access.NORTH))
-        if stream:
-            stream.north_token = None
         self.north_token = self.north_frame = None
         panel.video.guides = True
         panel.video.points = ()
@@ -626,9 +661,7 @@ class CameraCentral(QDialog):
         stream = self.streams.get(self.urls.get(Access.NORTH))
         if stream and self.panels[Access.NORTH].detect.isChecked():
             self.north_frame = None
-            self.north_token = stream.north_token = NorthCalibration(
-                self.panels[Access.NORTH].video.points
-            )
+            self.north_token = NorthCalibration(self.panels[Access.NORTH].video.points)
             self.panels[Access.NORTH].help.setText("Tomando la referencia de la vía vacía…")
 
     def north_observation(self):
@@ -678,8 +711,8 @@ class CameraCentral(QDialog):
             return
         running = source in self.active
         if source is Access.NORTH:
-            self.panels[source].recognize.setChecked(False)
             self.panels[source].detect.setChecked(False)
+        self.analysis.discard(source)
         self.active.discard(source)
         self.urls[dest] = self.urls.pop(source)
         self.idle(source)
@@ -722,8 +755,10 @@ class CameraCentral(QDialog):
             self.timer.stop()
         self.idle(access)
         self.update_group_controls()
+        self.update_analysis_summary()
 
     def refresh(self):
+        self.analysis.poll()
         for url, stream in list(self.streams.items()):
             if stream.stopping.is_set() and not stream.isRunning():
                 del self.streams[url]
@@ -736,14 +771,16 @@ class CameraCentral(QDialog):
                     continue
                 self.retry_at.pop(url, None)
                 stream = self.streams[url] = LiveStream(url)
+                candidate = self.campus_ports.get(url, "")
+                if url.endswith(".local/stream") and candidate not in self.urls.values():
+                    stream.fallback_port = candidate
                 stream.start()
             if stream.stopping.is_set():
                 continue
-            if not stream.isRunning() or monotonic() - stream.last_received > 5:
+            timeout = 18 if url in CAMPUS_STREAMS.values() and not stream.has_image else 5
+            if not stream.isRunning() or monotonic() - stream.last_received > timeout:
                 detail = stream.error or f"{url} no está enviando imágenes."
-                if is_esp32_stream(url) or (
-                    self.wifi_preset is CAMPUS_STREAMS and not com_port(url)
-                ):
+                if com_port(url) or is_esp32_stream(url) or self.wifi_preset is CAMPUS_STREAMS:
                     stream.stopping.set()
                     self.retry_at[url] = monotonic() + WIFI_RETRY_SECONDS
                     self.idle(access)
@@ -764,8 +801,9 @@ class CameraCentral(QDialog):
                 )
                 panel.video.display(image.copy())
                 panel.state.setText("En vivo")
+                panel.transport.setText(stream.transport or "Red")
+                panel.state.setToolTip(stream.transport or url)
                 panel.connection_action.setText("Desconectar")
-                panel.state.setToolTip("")
                 panel.connection_help.clear()
                 panel.connection_help.hide()
                 if (
@@ -775,30 +813,36 @@ class CameraCentral(QDialog):
                 ):
                     self.network_help.hide()
                     self.next_wifi_check = monotonic() + WIFI_RECHECK_SECONDS
+                if self.analyze.isChecked():
+                    if access is Access.NORTH:
+                        frame = replace(frame, north_token=self.north_token)
+                    self.analysis.offer(access, frame)
                 if access is Access.NORTH:
-                    panel.recognize.setEnabled(True)
-                    if self.recognition_token and frame.recognition_token is self.recognition_token:
-                        panel.video.vehicles = frame.vehicles
-                        panel.recognized.setText(
-                            frame.recognition_error
-                            or f"Vehículos reconocidos en la imagen: {len(frame.vehicles)}"
-                        )
-                    panel.detect.setEnabled(bool(com_port(url)))
+                    panel.detect.setEnabled(self.analyze.isChecked())
                     if self.alignment is not None:
-                        self.align_frame(panel, stream, frame)
-                    if self.north_token is not None and frame.north_token is self.north_token:
-                        self.north_frame = frame
-                        panel.help.setText(
-                            f"Vehículos detenidos en Norte: {frame.north_count}"
-                            if frame.north_count is not None
-                            else "Se usan las filas simuladas. Revisa el encuadre y la calibración."
-                        )
-            elif (
-                access is Access.NORTH
-                and self.north_frame
-                and monotonic() - self.north_frame.timestamp > 2
-            ):
-                panel.help.setText("Lectura vencida. Se usan las filas simuladas.")
+                        self.align_frame(panel, frame)
+            if self.analyze.isChecked() and panel.state.text() == "En vivo":
+                reading = self.analysis.current(access)
+                panel.recognized.show()
+                if reading is None:
+                    panel.video.vehicles = ()
+                    panel.recognized.setText(self.analysis.errors.get(access, "Analizando imagen…"))
+                else:
+                    panel.video.vehicles = reading.vehicles
+                    stopped = "…" if reading.stopped is None else len(reading.stopped)
+                    panel.recognized.setText(
+                        f"Vehículos visibles: {len(reading.vehicles)} · Detenidos: {stopped}"
+                    )
+                    if (
+                        access is Access.NORTH
+                        and self.north_token
+                        and reading.frame.north_token is self.north_token
+                    ):
+                        count = self.north_token.count_in_lanes(reading)
+                        self.north_frame = replace(reading.frame, north_count=count)
+                        value = count if count is not None else "…"
+                        panel.help.setText(f"Detenidos en los carriles marcados: {value}")
+        self.update_analysis_summary()
         if (
             self.next_wifi_check is not None
             and monotonic() >= self.next_wifi_check

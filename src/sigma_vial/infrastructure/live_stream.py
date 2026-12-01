@@ -1,15 +1,14 @@
 """Una captura HTTP por URL. El consumidor solo recibe el fotograma más reciente."""
 
-from dataclasses import replace
-from pathlib import Path
 from socket import gaierror
 from threading import Event, Lock
 from time import monotonic
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QThread
 
-from sigma_vial.infrastructure.image_vision import ImageFrame, YoloXDetector, read_next_frame
-from sigma_vial.infrastructure.usb_camera import camera_jpegs, com_port
+from sigma_vial.infrastructure.image_vision import ImageFrame, read_next_frame
+from sigma_vial.infrastructure.usb_camera import camera_jpegs, campus_identity, com_port
 from sigma_vial.infrastructure.wifi_camera import is_esp32_stream, wifi_jpegs
 
 
@@ -21,10 +20,9 @@ class LiveStream(QThread):
         self.stopping = Event()
         self.lock = Lock()
         self.latest = None
-        self.north_token = None
-        self.recognition_token = None
-        self.detector = None
-        self.failed_token = None
+        self.fallback_port = ""
+        self.transport = ""
+        self.has_image = False
         self.error = ""
         self.last_received = monotonic()
 
@@ -36,6 +34,29 @@ class LiveStream(QThread):
     def is_alive(self):
         return self.isRunning()
 
+    def jpegs(self):
+        if com_port(self.url):
+            self.transport = f"USB · {self.url}"
+            yield from camera_jpegs(self.url, self.stopping)
+            return
+        self.transport = "Wi-Fi"
+        try:
+            yield from wifi_jpegs(self.url, self.stopping)
+        except OSError:
+            if self.stopping.is_set():
+                return
+            expected = urlsplit(self.url).hostname.split(".")[0]
+            if not self.fallback_port:
+                raise
+            if not campus_identity(self.fallback_port, expected, self.stopping):
+                raise OSError(
+                    f"Sin video por Wi-Fi. {self.fallback_port} no confirmó el acceso {expected}."
+                ) from None
+            self.transport = f"USB · {self.fallback_port}"
+            self.has_image = False
+            self.last_received = monotonic()
+            yield from camera_jpegs(self.fallback_port, self.stopping)
+
     def run(self):
         capture = None
         try:
@@ -44,12 +65,7 @@ class LiveStream(QThread):
             if com_port(self.url) or is_esp32_stream(self.url):
                 import numpy as np
 
-                frames = (
-                    camera_jpegs(self.url, self.stopping, lambda: self.north_token)
-                    if com_port(self.url)
-                    else wifi_jpegs(self.url, self.stopping)
-                )
-                for jpeg, token, count in frames:
+                for jpeg, token, count in self.jpegs():
                     pixels = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
                     if pixels is not None:
                         self.publish(ImageFrame(pixels, monotonic(), token, count))
@@ -107,24 +123,7 @@ class LiveStream(QThread):
                 capture.release()
 
     def publish(self, frame):
-        token = self.recognition_token
-        if token is not None:
-            try:
-                if self.failed_token is not token:
-                    if self.detector is None:
-                        model = Path(__file__).resolve().parents[3] / "assets/vision/yolox.onnx"
-                        self.detector = YoloXDetector(str(model))
-                    frame = replace(frame, vehicles=tuple(self.detector.detect(frame)))
-            except Exception:
-                self.failed_token = token
-                self.detector = None
-            frame = replace(
-                frame,
-                recognition_token=token,
-                recognition_error="Reconocimiento no disponible. Revisa el modelo YOLOX local."
-                if self.failed_token is token
-                else "",
-            )
         with self.lock:
             self.latest = frame
+            self.has_image = True
             self.last_received = monotonic()

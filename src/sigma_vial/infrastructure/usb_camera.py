@@ -13,10 +13,83 @@ class NorthCalibration:
     def command(self):
         return b"C" + struct.pack("<8H", *(v for point in self.points for v in point))
 
+    def count_in_lanes(self, reading):
+        import cv2
+
+        if reading.stopped is None:
+            return None
+        height, width = reading.frame.pixels.shape[:2]
+        p1, p2, p3, p4 = self.points
+        count = 0
+        for vehicle in reading.stopped:
+            x1, y1, x2, y2 = vehicle.box
+            box = (
+                round(x1 * 320 / width),
+                round(y1 * 240 / height),
+                max(1, round((x2 - x1) * 320 / width)),
+                max(1, round((y2 - y1) * 240 / height)),
+            )
+            if cv2.clipLine(box, p1, p2)[0] or cv2.clipLine(box, p3, p4)[0]:
+                count += 1
+        return count
+
 
 def com_port(value):
     name = value.strip().upper()
     return name if re.fullmatch(r"COM[1-9][0-9]*", name) else ""
+
+
+def camera_ports():
+    from PySide6.QtSerialPort import QSerialPortInfo
+
+    return sorted(
+        (
+            p.portName()
+            for p in QSerialPortInfo.availablePorts()
+            if com_port(p.portName())
+            and (p.vendorIdentifier(), p.productIdentifier()) == (0x1A86, 0x7523)
+        ),
+        key=lambda name: int(name[3:]),
+    )
+
+
+def campus_identity(port_name, expected, stopping):
+    """Confirma la identidad grabada antes de usar USB para el mismo acceso."""
+    from PySide6.QtCore import QIODevice
+    from PySide6.QtSerialPort import QSerialPort
+
+    port = QSerialPort()
+    port.setPortName(port_name)
+    port.setBaudRate(460800)
+    if not port.open(QIODevice.OpenModeFlag.ReadWrite):
+        return False
+    try:
+        data = bytearray()
+        deadline = monotonic() + 2.5
+        while not stopping.is_set() and monotonic() < deadline:
+            port.write(b"I")
+            port.waitForBytesWritten(150)
+            port.waitForReadyRead(250)
+            data.extend(bytes(port.readAll()))
+            del data[:-2048]
+            match = re.search(rb"CAMARA HOST=([a-z-]+) WIFI=", data)
+            if match:
+                return match[1].decode("ascii") == expected
+        # El cargador de arranque del ESP32 emite sus errores a 115200.
+        if not stopping.is_set() and port.setBaudRate(115200):
+            port.clear()
+            boot = bytearray()
+            deadline = monotonic() + 0.8
+            while not stopping.is_set() and monotonic() < deadline:
+                port.waitForReadyRead(100)
+                boot.extend(bytes(port.readAll()))
+                if b"flash read err" in boot:
+                    raise OSError(
+                        f"{port_name}: la placa informa que no puede leer su memoria flash."
+                    )
+        return False
+    finally:
+        port.close()
 
 
 def fast_frame(port, stopping):

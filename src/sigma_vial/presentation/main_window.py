@@ -26,7 +26,6 @@ from sigma_vial.presentation.entity_items import PedestrianGraphicsItem, Vehicle
 from sigma_vial.presentation.geometry import IntersectionGeometry
 from sigma_vial.presentation.intersection_scene import IntersectionScene
 from sigma_vial.presentation.intersection_view import IntersectionView
-from sigma_vial.presentation.wifi_panel import WifiPanel
 
 
 def text_label(text: str, name: str = "") -> QLabel:
@@ -50,7 +49,6 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(root)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        self.wifi_panel = WifiPanel(self._queue_counts, north_observation=self._north_observation)
         outer.addWidget(self._header())
         geometry = IntersectionGeometry()
         config = SimulationConfig(
@@ -177,12 +175,10 @@ class MainWindow(QMainWindow):
         self.status_label = text_label("Vista inicial · Simulación detenida", "status")
         self.status_label.setFixedWidth(190)
         layout.addWidget(self.status_label)
-        layout.addWidget(self.wifi_panel.button)
         return header
 
     def _toggle_running(self) -> None:
         self.simulation.running = not self.simulation.running
-        self.wifi_panel.set_running(self.simulation.running)
         self.has_started = self.has_started or self.simulation.running
         if self.simulation.running:
             self.simulation_timer.start()
@@ -191,7 +187,8 @@ class MainWindow(QMainWindow):
         self._refresh_simulation()
 
     def _advance_simulation(self) -> None:
-        self.simulation.processor_axis = self.wifi_panel.processor_axis()
+        central = getattr(self, "camera_central", None)
+        self.simulation.processor_axis = central.camera_axis() if central else None
         self.simulation.advance(0.05 * float(self.speed.currentData()))
         self._sync_entities()
         self._sync_signals()
@@ -360,7 +357,8 @@ class MainWindow(QMainWindow):
 
     def _reset_simulation(self) -> None:
         self.simulation_timer.stop()
-        self.wifi_panel.reset_samples()
+        if central := getattr(self, "camera_central", None):
+            central.reset_analysis()
         self.simulation.reset()
         self._set_sensor_interval(self.sensor_interval.value())
         self.has_started = False
@@ -378,7 +376,8 @@ class MainWindow(QMainWindow):
     def _load_scenario(self) -> None:
         self.simulation_timer.stop()
         self._clear_entity_items()
-        self.wifi_panel.reset_samples()
+        if central := getattr(self, "camera_central", None):
+            central.reset_analysis()
         self.simulation.load_scenario(self.scenario_combo.currentData())
         self._set_sensor_interval(self.sensor_interval.value())
         self._sync_entities()
@@ -460,16 +459,6 @@ class MainWindow(QMainWindow):
             combo.addItem(kind.value[0], kind)
         return combo
 
-    def _north_observation(self):
-        central = getattr(self, "camera_central", None)
-        return central.north_observation() if central else None
-
-    def _queue_counts(self):
-        traffic = self.simulation.observations().traffic
-        return tuple(
-            traffic[a].queue for a in (Access.NORTH, Access.SOUTH, Access.EAST, Access.WEST)
-        )
-
     def _sidebar(self) -> QWidget:
         panel = QFrame()
         panel.setObjectName("sidePanel")
@@ -496,7 +485,8 @@ class MainWindow(QMainWindow):
         automatic_layout.addWidget(self.tabs)
         automatic_layout.addWidget(text_label("ⓘ  Los semáforos deciden automáticamente.", "muted"))
         layout.addWidget(automatic_card)
-        layout.addWidget(self.wifi_panel)
+        self.camera_summary = text_label("Procesamiento en este PC · Abre «Ver las 4 cámaras».")
+        layout.addWidget(self.camera_summary)
         diagnostics = QWidget()
         info_layout = QVBoxLayout(diagnostics)
         info_layout.setContentsMargins(0, 0, 0, 0)
@@ -834,6 +824,7 @@ class MainWindow(QMainWindow):
                     )
                 ),
             )
+            self.camera_central.analysisChanged.connect(self.camera_summary.setText)
             self.camera_central.openLaboratory.connect(self._open_monitoring)
         if self.camera_central.isMinimized():
             self.camera_central.showNormal()
@@ -857,7 +848,6 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if getattr(self, "camera_central", None) is not None:
             self.camera_central.close()
-        self.wifi_panel.disconnect_device()
         self.simulation_timer.stop()
         if getattr(self, "monitoring_center", None) is not None:
             self.monitoring_center.close()

@@ -360,7 +360,7 @@ class Simulation:
             reason = "Atención de peatones en espera."
         elif self.processor_axis in ("ns", "ew"):
             key = self.processor_axis
-            reason = "Eje prioritario indicado por el ESP32 con la cámara Norte."
+            reason = "Mayor fila detectada por las cámaras en el PC."
         else:
             if ns_demand and not ew_demand:
                 key, reason = "ns", "Atención de la demanda Norte–Sur."

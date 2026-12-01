@@ -68,30 +68,18 @@ httpd_handle_t server = nullptr;
 IPAddress announced;
 constexpr uint8_t cameraSlot = CAMERA_SLOT_ID;
 constexpr uint8_t cameraIpSuffix = CAMERA_IP_SUFFIX;
-uint32_t nextProcessorFrame = 0;
 uint32_t nextWifiReconnect = 0;
 int lastWifiStatus = -2;
+#ifdef SIGMA_CAMARA_PRESENTACION
+uint32_t nextProcessorFrame = 0;
 bool uplinkAnnounced = false;
 uint32_t nextUplinkDiagnostic = 0;
-#ifdef SIGMA_CAMARA_PRESENTACION
 const IPAddress processorIP(192, 168, 4, 1);
-#else
-IPAddress processorIP;
-uint32_t nextLookup = 0;
-#endif
 
 void forwardFrameToProcessor(const camera_fb_t* frame) {
     if (!WiFi.isConnected() || static_cast<int32_t>(millis() - nextProcessorFrame) < 0) return;
     nextProcessorFrame = millis() + 1600;
     if (!frame || frame->format != PIXFORMAT_JPEG) return;
-#ifndef SIGMA_CAMARA_PRESENTACION
-    if (processorIP == IPAddress()) {
-        if (static_cast<int32_t>(millis() - nextLookup) < 0) return;
-        nextLookup = millis() + 5000;
-        processorIP = MDNS.queryHost("sigma-procesador", 300);
-        if (processorIP == IPAddress()) return;
-    }
-#endif
     WiFiClient client;
     client.setTimeout(500);
     if (client.connect(processorIP, 5051, 400)) {
@@ -115,15 +103,13 @@ void forwardFrameToProcessor(const camera_fb_t* frame) {
             uplinkAnnounced = true;
         }
     } else {
-#ifndef SIGMA_CAMARA_PRESENTACION
-        processorIP = IPAddress();
-#endif
         if (static_cast<int32_t>(millis() - nextUplinkDiagnostic) >= 0) {
             nextUplinkDiagnostic = millis() + 5000;
             Serial.printf("UPLINK slot=%u sin respuesta TCP 5051\n", cameraSlot);
         }
     }
 }
+#endif
 
 esp_err_t stream(httpd_req_t* req) {
     esp_err_t result = httpd_resp_set_type(req, "multipart/x-mixed-replace; boundary=frame");
@@ -200,7 +186,9 @@ void setup() {
     );
 #endif
     WiFi.begin(SSID, CAMERA_PASSWORD);
+#ifdef SIGMA_CAMARA_PRESENTACION
     nextProcessorFrame = millis() + cameraSlot * 400;
+#endif
     nextWifiReconnect = millis() + 5000;
     Serial.printf("Camara lista. Conectando a %s...\n", SSID);
 #endif
@@ -212,6 +200,12 @@ void loop() {
         initializeCamera();
     }
     const int command = Serial.available() ? Serial.read() : -1;
+#if !defined(SIGMA_CAMARA_USB) && !defined(SIGMA_CAMARA_PRESENTACION)
+    if (command == 'I') {
+        Serial.printf("CAMARA HOST=%s WIFI=%d IP=%s SENSOR=%d\n", cameraNames[cameraSlot],
+                      WiFi.status(), WiFi.localIP().toString().c_str(), cameraReady);
+    }
+#endif
     if (command == 'F' && !fastFrame) {
         Serial.print("SVF1");
         Serial.flush();
@@ -278,7 +272,6 @@ void loop() {
     if (!WiFi.isConnected()) {
 #ifndef SIGMA_CAMARA_PRESENTACION
         if (announced != IPAddress()) MDNS.end();
-        processorIP = IPAddress();
 #endif
         announced = IPAddress();
         return;
@@ -311,6 +304,7 @@ void loop() {
             return;
         }
     }
+#ifdef SIGMA_CAMARA_PRESENTACION
     if (cameraReady && WiFi.isConnected() &&
         static_cast<int32_t>(millis() - nextProcessorFrame) >= 0) {
         camera_fb_t* frame = esp_camera_fb_get();
@@ -319,5 +313,6 @@ void loop() {
             esp_camera_fb_return(frame);
         }
     }
+#endif
 #endif
 }

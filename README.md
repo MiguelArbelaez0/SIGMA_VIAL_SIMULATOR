@@ -167,16 +167,13 @@ del motor. Acercar, alejar y restablecer vista son independientes del reloj simu
 Parámetros pendientes de mayor validación: restricciones reales de capacidad de las
 salidas por carril, geometría individual de los cuatro cruces peatonales, calibración
 de velocidades y políticas de espera bajo obstrucciones prolongadas. La demostración
-no representa seguridad vial certificada. El ESP32 opcional procesa la demanda
-por Wi-Fi. El simulador conserva el control de los semáforos.
+no representa seguridad vial certificada. El PC estima la demanda con las imágenes de las cuatro cámaras. El simulador conserva el control de los semáforos.
 Incluye percepción simulada, detección por píxeles opcional, OCR local y SQLite.
 La percepción funciona localmente con vehículos simulados.
 
 ## Versión de presentación
 
-La rama `main` reúne el simulador, la interfaz y el firmware del primer ESP32.
-El procesador recibe los cuatro conteos por Wi-Fi o por USB. Esta rama añade
-la medición opcional de la fila de Norte con la cámara física por USB.
+El PC ejecuta la simulación y procesa el video de los cuatro accesos. La lectura de placas está desactivada.
 
 ## Revisión de la interfaz
 
@@ -508,42 +505,12 @@ conservación de objetos estáticos. Esto no es una validación de cámaras fís
 [Ventana reducida](docs/dashboard-small.png) ·
 [Formulario en ventana reducida](docs/dashboard-small-manual.png)
 
-## Presentación con el ESP32 por Wi-Fi
+## Presentación con cuatro cámaras y procesamiento en el PC
 
-1. Alimenta por USB la placa con el firmware `presentacion` y conecta Windows a **SIGMA-VIAL-Prueba-cf98**.
-   Si aparece **Sin conexión**, pulsa **Abrir Wi-Fi de Windows** en el panel y selecciona esa red. También puedes usar el perfil guardado con `netsh wlan connect name="SIGMA-VIAL-Prueba-cf98"`. Mantén esa red durante la demostración aunque Windows indique «Sin Internet». Una vez solicitado el enlace, el panel reintenta automáticamente.
-2. Desde la raíz del repositorio ejecuta `.\.venv\Scripts\python.exe -m sigma_vial`.
-3. Pulsa **Conectar al ESP32** en la cabecera y espera **ESP32 conectado**. El primer intento usa `192.168.4.1:5050`. Para otra IP, usa **Cambiar dirección** en **Procesador ESP32**. El panel recuerda la última IP que respondió PONG.
-4. Pulsa **Iniciar** y agrega vehículos desde **Agregar**. Al llegar a la zona de detección y detenerse, aparecerán en la siguiente muestra automática. El panel muestra el eje de mayor cola, los cuatro conteos enviados y la respuesta de la placa.
+1. Conecta Windows a **Estudiantes-CEIPA**. Alimenta las cámaras con sus cuatro perfiles de campus. Cada una recibe una IP por DHCP y anuncia el nombre de su acceso. Las cuatro pueden seguir conectadas al multipuerto USB. [Configuración de las cámaras](firmware/esp32-camara/README.md#cuatro-cámaras-en-estudiantes-ceipa)
+2. Desde la raíz del repositorio abre SIGMA VIAL con `.\.venv\Scripts\python.exe -m sigma_vial`. Pulsa **Ver las 4 cámaras**. El contador aumenta cuando llega una imagen de cada acceso. La Central recuerda las asignaciones.
+3. En **Ajustes** puedes elegir las cuatro cámaras de CEIPA o detectarlas por USB. También puedes cambiar un solo acceso en **Opciones → Editar URL** usando su URL o puerto COM. Si el video por Wi-Fi falla y están conectadas las cuatro cámaras al multipuerto, la Central comprueba el nombre del acceso grabado en la cámara antes de pasar a USB. Cada tarjeta indica por dónde llega el video. Al volver a activar las cámaras se intenta primero por Wi-Fi.
+4. Con **Analizar tráfico en el PC** activado, un solo detector YOLOX reconoce vehículos en los cuatro videos. El PC sigue su movimiento y muestra los vehículos visibles y detenidos por acceso. Una lectura ausente aparece como **—**. Apunta cada cámara a los carriles de llegada de su acceso y mantenla fija para medir la fila.
+5. Pulsa **Iniciar** en la ventana principal. Cuando los cuatro accesos aportan conteos recientes, la simulación considera el eje con más vehículos detenidos. Ante empate, señal incompleta o análisis en pausa, usa su control habitual. Se conservan el verde mínimo, el amarillo, el despeje y la atención peatonal. Puedes minimizar la Central mientras procesa.
 
-[Guía para reproducir ambas colas](firmware/esp32-procesador/README.md) · [Captura con tráfico](docs/esp32-trafico-eo.png)
-
-## Central de Monitoreo de cámaras Wi-Fi
-
-Para usar el Wi-Fi de la universidad, conecta el PC a **Estudiantes-CEIPA** y elige **Ver las 4 cámaras → Ajustes → Usar las cámaras de Estudiantes-CEIPA**. La Central guarda la selección en este PC. Cada cámara necesita el firmware de campus de su acceso. Consulta los [entornos, nombres de cámara y pasos de instalación](firmware/esp32-camara/README.md#cuatro-cámaras-en-estudiantes-ceipa).
-
-Para la red privada del procesador:
-
-1. En Windows, abre PowerShell en la raíz del repositorio. La central reutiliza OpenCV del extra de visión. Para instalarlo en el entorno del proyecto ejecuta `.\.venv\Scripts\python.exe -m pip install -e ".[vision]"`. Abre SIGMA VIAL con `.\.venv\Scripts\python.exe -m sigma_vial`.
-2. Alimenta el procesador y las cámaras. Pulsa **Ver las 4 cámaras** en la pantalla principal. La Central se abre, recupera las asignaciones guardadas y empieza a buscar los cuatro videos. En el primer uso toma las direcciones de Norte, Sur, Oriente y Occidente del [perfil de presentación](firmware/esp32-camara/README.md#cámaras-alimentadas-desde-el-enchufe). Windows se conecta a la red del procesador mediante su perfil Wi-Fi guardado.
-3. El contador indica cuántas cámaras están enviando imagen. Cada acceso muestra **En vivo** al recibir video. Una cámara de presentación que arranque tarde se incorpora automáticamente. Si todas pierden señal, la Central comprueba el Wi-Fi del PC y, en Windows, intenta volver a la red del procesador. El aviso indica si Windows pudo conectarse o si sigue faltando video. Puedes minimizar la Central y seguir con la simulación. **Detener cámaras** o cerrar la Central detiene los videos.
-4. Para ver un acceso en grande, pulsa **Ampliar**. Para cambiar una dirección usa **Opciones** en la tarjeta. En **Ajustes** también están las cámaras USB y el laboratorio de visión.
-
-Las cámaras HTTP permiten ver video. Para ver cámaras y procesador por Wi-Fi al mismo tiempo, el PC necesita una ruta de red hacia cada dispositivo.
-
-En este PC, al pulsar **Conectar al ESP32** para la IP de presentación, si falla TCP desde **Estudiantes-CEIPA**, SIGMA VIAL solicita a Windows conectarse al perfil guardado **SIGMA-VIAL-Prueba-cf98**. El panel confirma la conexión al recibir PONG. En la red del iPhone mantiene la conexión de las cámaras; para pasar al Wi-Fi del procesador usa **Abrir Wi-Fi de Windows**.
-
-## Presentación por USB directo
-
-Conecta las cuatro cámaras y el procesador al PC por USB, y cierra los monitores serie. Pulsa **Conectar al ESP32** para el procesador. Para configurar las cámaras USB por primera vez, abre **Ver las 4 cámaras → Ajustes → Detectar y conectar las cuatro cámaras USB**. SIGMA VIAL asigna por número de puerto, en orden, una cámara a Norte, Sur, Oriente y Occidente. En este PC se detectaron COM9, COM10, COM11 y COM12 como cámaras, y COM3 como procesador. En adelante basta con pulsar **Ver las 4 cámaras**. La función de medición de fila y autoalineación sigue disponible solo en Norte. [Firmware y protocolo de la cámara USB](firmware/esp32-camara/README.md).
-
-### Medir la fila de Norte con la cámara
-
-1. Con la simulación detenida y el acceso vacío, apunta la cámara a los dos carriles de Norte que llegan a la cebra. Usa el zoom para que se distingan los vehículos y el espacio entre ellos. Deja la cámara fija.
-2. En **Central de Monitoreo → Norte**, espera **En vivo** y activa **Medir la fila con esta cámara**. En la intersección aparecen dos cuadrados blancos y negros. Encuádralos completos y deja quieta la cámara. OpenCV localiza los dos carriles y las guías verdes aparecen cuando el encuadre se estabiliza. El sistema espera a que Norte esté vacío para tomar la referencia. Si mueves la cámara, busca las marcas de nuevo. También puedes usar **Marcar los dos carriles**, señalar los extremos de cada carril y pulsar **Calibrar con los carriles vacíos**.
-3. Pulsa **Iniciar** y agrega vehículos. Puedes minimizar la central. La cámara estima cuántos vehículos permanecen detenidos sobre las guías. SIGMA VIAL combina esa lectura con las filas simuladas de Sur, Oriente y Occidente, y manda una muestra por segundo al procesador.
-4. El panel identifica la fuente de la muestra. En este modo la respuesta del ESP32 da prioridad al eje con mayor fila. El simulador aplica el verde mínimo, la prioridad peatonal, los límites de espera, el amarillo y el despeje. Con empate, vía vacía, lectura caducada o placa desconectada, decide el controlador habitual. Desmarca la casilla para volver al modo simulado.
-
-La casilla **Identificar vehículos en el video** activa YOLOX en el PC. Dibuja recuadros alrededor de los automóviles, motos, buses y camiones que reconoce en cada fotograma, incluso si están en movimiento. El modelo se incluye en el repositorio y funciona sin Internet. Los recuadros ayudan a revisar el video. El dato enviado al procesador sigue siendo la fila detenida que mide la placa con cámara.
-
-La cámara USB con PSRAM entrega 640 × 480 píxeles. La medida de fila aprovecha la longitud en píxeles de cada guía. Para contar dos vehículos, la cámara necesita ver la separación entre ellos. La luz, los reflejos, el movimiento de la cámara y el tamaño de los vehículos en pantalla influyen en la precisión. YOLOX puede pasar por alto los vehículos dibujados en la simulación.
+La guía opcional de **Norte → Medir la fila con esta cámara** restringe el conteo a vehículos detenidos cuyo recuadro toca alguna de las dos guías. Puedes alinear las marcas del simulador o señalar los carriles a mano. El PC hace el análisis tanto por USB como por Wi-Fi. La detección depende del encuadre, la luz y el tamaño de los vehículos en la imagen.

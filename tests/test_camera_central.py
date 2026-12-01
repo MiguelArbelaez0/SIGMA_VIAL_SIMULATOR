@@ -12,6 +12,11 @@ from sigma_vial.presentation.camera_wifi_join import CameraWifiJoin
 from sigma_vial.presentation.main_window import MainWindow
 
 
+@pytest.fixture(autouse=True)
+def simulated_camera_ports(monkeypatch):
+    monkeypatch.setattr("sigma_vial.presentation.camera_central.camera_ports", lambda: [])
+
+
 @pytest.fixture
 def wifi_disponible(monkeypatch):
     monkeypatch.setattr(CameraWifiJoin, "start", lambda join: join.finished.emit(True))
@@ -193,6 +198,7 @@ def test_group_start_keeps_saved_usb_ports_and_moved_wifi_cameras(qtbot, tmp_pat
     from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
 
     settings = QSettings(str(tmp_path / "mixed.ini"), QSettings.Format.IniFormat)
+    settings.setValue("red_wifi", "presentacion")
     center = CameraCentral(None, settings)
     qtbot.addWidget(center)
     north, south, east, west = Access
@@ -252,6 +258,7 @@ def test_one_click_from_dashboard_recovers_a_late_camera(
     from sigma_vial.presentation import camera_central
 
     settings = QSettings(str(tmp_path / "arrival.ini"), QSettings.Format.IniFormat)
+    settings.setValue("red_wifi", "presentacion")
     monkeypatch.setattr(camera_central, "QSettings", lambda *_: settings)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -301,6 +308,7 @@ def test_windows_wifi_button_waits_for_confirmed_network(monkeypatch, qtbot, tmp
     from sigma_vial.presentation import camera_central
 
     settings = QSettings(str(tmp_path / "network.ini"), QSettings.Format.IniFormat)
+    settings.setValue("red_wifi", "presentacion")
     center = CameraCentral(None, settings)
     qtbot.addWidget(center)
     monkeypatch.setattr(camera_central.sys, "platform", "win32")
@@ -325,6 +333,7 @@ def test_wifi_loss_is_rechecked_without_losing_the_active_streams(monkeypatch, q
     from sigma_vial.presentation import camera_central
 
     settings = QSettings(str(tmp_path / "roaming.ini"), QSettings.Format.IniFormat)
+    settings.setValue("red_wifi", "presentacion")
     center = CameraCentral(None, settings)
     qtbot.addWidget(center)
     monkeypatch.setattr(camera_central.sys, "platform", "win32")
@@ -372,7 +381,8 @@ def test_usb_timeout_explains_how_to_recover(monkeypatch):
 
 def test_detect_four_usb_cameras_assigns_ports_by_access(monkeypatch, qtbot, tmp_path):
     from PySide6 import QtSerialPort
-    from PySide6.QtWidgets import QMessageBox
+
+    from sigma_vial.infrastructure.usb_camera import camera_ports
 
     class Port:
         def __init__(self, name, vendor, product):
@@ -395,14 +405,36 @@ def test_detect_four_usb_cameras_assigns_ports_by_access(monkeypatch, qtbot, tmp
         Port("COM11", 0x1A86, 0x7523),
     ]
     monkeypatch.setattr(QtSerialPort.QSerialPortInfo, "availablePorts", lambda: ports)
+    monkeypatch.setattr("sigma_vial.presentation.camera_central.camera_ports", camera_ports)
     settings = QSettings(str(tmp_path / "usb-cameras.ini"), QSettings.Format.IniFormat)
     center = CameraCentral(None, settings)
     qtbot.addWidget(center)
-    configured = []
-    monkeypatch.setattr(center, "assign", lambda access, port: configured.append((access, port)))
-    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.StandardButton.Ok)
+    center.urls.update({Access.NORTH: "COM12", Access.WEST: "COM9"})
     center.configure_usb_cameras()
-    assert configured == list(zip(Access, ("COM9", "COM10", "COM11", "COM12"), strict=True))
+    assert center.urls == dict(zip(Access, ("COM9", "COM10", "COM11", "COM12"), strict=True))
+    assert center.active == set(Access)
+    center.close()
+
+
+def test_campus_uses_usb_only_after_matching_camera_identity(monkeypatch):
+    from sigma_vial.infrastructure import live_stream
+
+    def timeout(*_):
+        raise TimeoutError()
+
+    stream = live_stream.LiveStream("http://sigma-cam-occidente.local/stream")
+    stream.fallback_port = "COM12"
+    monkeypatch.setattr(live_stream, "wifi_jpegs", timeout)
+    monkeypatch.setattr(live_stream, "campus_identity", lambda *_: False)
+    monkeypatch.setattr(live_stream, "camera_jpegs", lambda *_: pytest.fail("Cámara incorrecta"))
+    with pytest.raises(OSError, match="no confirmó"):
+        list(stream.jpegs())
+    monkeypatch.setattr(
+        live_stream, "campus_identity", lambda p, h, _: (p, h) == ("COM12", "sigma-cam-occidente")
+    )
+    monkeypatch.setattr(live_stream, "camera_jpegs", lambda *_: [(b"jpeg", None, None)])
+    assert list(stream.jpegs()) == [(b"jpeg", None, None)]
+    assert stream.transport == "USB · COM12"
 
 
 def test_only_north_uses_fresh_frames_from_current_calibration(qtbot, tmp_path):
@@ -419,7 +451,7 @@ def test_only_north_uses_fresh_frames_from_current_calibration(qtbot, tmp_path):
     assert not panel.detect.isChecked() and not panel.detect.isEnabled()
     assert all(not hasattr(center.panels[a], "detect") for a in Access if a != n)
     center.urls[n] = "COM4"
-    stream = center.streams["COM4"] = SimpleNamespace(north_token=None)
+    center.streams["COM4"] = SimpleNamespace()
     panel.detect.setEnabled(True)
     panel.detect.setChecked(True)
     panel.mark.click()
@@ -429,7 +461,7 @@ def test_only_north_uses_fresh_frames_from_current_calibration(qtbot, tmp_path):
     for point in [(125, 130), (155, 20), (158, 130)]:
         center.pick_point(*point)
     panel.calibrate.click()
-    token = stream.north_token
+    token = center.north_token
     assert token.points == panel.video.points and center.north_observation() is None
     center.north_frame = ImageFrame(None, monotonic(), token, 0)
     assert center.north_observation() == (token, 0)
@@ -439,7 +471,7 @@ def test_only_north_uses_fresh_frames_from_current_calibration(qtbot, tmp_path):
     center.north_frame = ImageFrame(None, monotonic(), token, 3)
     assert center.north_observation() is None
     panel.detect.setChecked(False)
-    assert stream.north_token is None and center.north_observation() is None
+    assert center.north_token is None and center.north_observation() is None
 
 
 def test_automatic_alignment_uses_camera_pixels_and_loses_moved_reference(qtbot, tmp_path):
@@ -460,7 +492,7 @@ def test_automatic_alignment_uses_camera_pixels_and_loses_moved_reference(qtbot,
     qtbot.addWidget(center)
     panel = center.panels[Access.NORTH]
     center.urls[Access.NORTH] = "COM4"
-    stream = center.streams["COM4"] = SimpleNamespace(north_token=None)
+    center.streams["COM4"] = SimpleNamespace()
     panel.detect.setEnabled(True)
     panel.detect.setChecked(True)
     assert len(center.markers) == 2
@@ -476,12 +508,12 @@ def test_automatic_alignment_uses_camera_pixels_and_loses_moved_reference(qtbot,
     expected = ((center.alignment.lanes + (280, 510)) * (4 / 3)).astype(np.float32)
     expected = cv2.perspectiveTransform(expected[None], transform)[0] / 2
     for _ in range(4):
-        center.align_frame(panel, stream, frame)
-    assert stream.north_token is None
+        center.align_frame(panel, frame)
+    assert center.north_token is None
     empty = True
     for _ in range(3):
-        center.align_frame(panel, stream, frame)
-    assert np.allclose(stream.north_token.points, expected, atol=2)
+        center.align_frame(panel, frame)
+    assert np.allclose(center.north_token.points, expected, atol=2)
     # One briefly obscured code can validate the previous geometry. A fresh
     # calibration still requires both codes and expires if the image is blank.
     left_hidden = frame.pixels.copy()
@@ -490,32 +522,76 @@ def test_automatic_alignment_uses_camera_pixels_and_loses_moved_reference(qtbot,
         transform,
     )[0]
     cv2.fillConvexPoly(left_hidden, endpoints.astype(np.int32), (255, 255, 255))
-    assert center.alignment.locate(left_hidden) == stream.north_token.points
-    center.align_frame(panel, stream, ImageFrame(np.zeros_like(pixels), 2))
-    assert stream.north_token is None and center.north_observation() is None
+    assert center.alignment.locate(left_hidden) == center.north_token.points
+    center.align_frame(panel, ImageFrame(np.zeros_like(pixels), 2))
+    assert center.north_token is None and center.north_observation() is None
     panel.detect.setChecked(False)
     assert not center.markers
 
 
 def test_vehicle_recognition_on_local_traffic_clip():
     pytest.importorskip("cv2")
+    from sigma_vial.infrastructure.camera_analysis import CameraAnalysis
     from sigma_vial.infrastructure.image_vision import LocalVideoSource
-    from sigma_vial.infrastructure.live_stream import LiveStream
 
     source = LocalVideoSource("assets/vision/traffic-demo.mp4")
     try:
         frame = source.read(4)
     finally:
         source.close()
-    stream = LiveStream("COM4")
-    stream.recognition_token = object()
-    stream.publish(frame)
-    result = stream.take_frame()
-    assert any(v.category == "automóvil" for v in result.vehicles)
-    assert result.north_count is None
-    stream.recognition_token = None
-    stream.publish(frame)
-    assert stream.take_frame().vehicles == ()
+    analyzer = CameraAnalysis()
+    try:
+        assert any(v.category == "automóvil" for v in analyzer.detect(frame))
+    finally:
+        analyzer.close()
+
+
+def test_pc_analysis_tracks_each_access_and_revokes_partial_or_stale_priority(
+    qtbot, tmp_path, monkeypatch
+):
+    from time import monotonic
+
+    import numpy as np
+
+    from sigma_vial.domain.image_tracking import ImageDetection
+    from sigma_vial.infrastructure.image_vision import ImageFrame
+
+    settings = QSettings(str(tmp_path / "pc.ini"), QSettings.Format.IniFormat)
+    center = CameraCentral(None, settings)
+    qtbot.addWidget(center)
+    center.active.update(Access)
+    center.urls.update({a: f"COM{i}" for i, a in enumerate(Access, 9)})
+    assert center.camera_axis() is None
+    counts = {Access.NORTH: 0, Access.SOUTH: 1, Access.EAST: 2, Access.WEST: 1}
+    monkeypatch.setattr(
+        center.analysis,
+        "detect",
+        lambda frame: tuple(
+            ImageDetection((5 + i * 80, 20, 35 + i * 80, 60), "automóvil", 0.9)
+            for i in range(int(frame.pixels[0, 0, 0]))
+        ),
+    )
+    now = monotonic()
+    for t in (now - 0.6, now):
+        for access in Access:
+            pixels = np.full((80, 220, 3), counts[access], np.uint8)
+            center.analysis.offer(access, ImageFrame(pixels, t))
+
+        def all_read(expected=t):
+            center.analysis.poll()
+            return all(
+                a in center.analysis.readings
+                and center.analysis.readings[a].frame.timestamp == expected
+                for a in Access
+            )
+
+        qtbot.waitUntil(all_read)
+    assert center.camera_counts() == counts and center.camera_axis() == "ew"
+    center.stop(Access.WEST)
+    assert center.camera_axis() is None and Access.WEST not in center.camera_counts()
+    monkeypatch.setattr("sigma_vial.infrastructure.camera_analysis.monotonic", lambda: now + 10)
+    assert center.camera_counts() == {}
+    center.close()
 
 
 @pytest.mark.parametrize(
