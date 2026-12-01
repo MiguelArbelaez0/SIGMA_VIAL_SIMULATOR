@@ -5,7 +5,18 @@ import sys
 from dataclasses import replace
 from time import monotonic
 
-from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QPoint,
+    QPointF,
+    QRectF,
+    QSettings,
+    QSize,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -202,6 +213,10 @@ class CameraPanel(QFrame):
         header.addWidget(self.state)
         layout.addLayout(header)
         layout.addWidget(self.video, 1)
+        self.details = QWidget()
+        layout.addWidget(self.details)
+        layout = QVBoxLayout(self.details)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(controls)
         layout.addWidget(self.connection_help)
         self.recognized = QLabel()
@@ -258,6 +273,9 @@ class CameraCentral(QDialog):
         self.setStyleSheet(CENTRAL_STYLE)
         self.setWindowTitle("SIGMA VIAL · Central de Monitoreo")
         self.resize(1024, 700)
+        self.full_geometry = None
+        self.full_focus = None
+        self.corner_size = QSize(460, 300)
         self.settings = settings if settings is not None else QSettings("SIGMA VIAL", "Cámaras")
         self.wifi_preset = (
             PRESENTATION_STREAMS
@@ -328,12 +346,36 @@ class CameraCentral(QDialog):
         )
         settings_button.setMenu(menu)
         toolbar.addWidget(settings_button)
+        self.full_controls = (self.analyze, self.group_button, settings_button)
+        self.size_buttons = []
+        for label, factor, description in (
+            ("−", 0.84, "Reducir ventana"),
+            ("+", 1.2, "Agrandar ventana"),
+        ):
+            button = QToolButton()
+            button.setText(label)
+            button.setStyleSheet("QToolButton { padding: 2px 6px; }")
+            button.setAccessibleName(description)
+            button.setToolTip(description)
+            button.clicked.connect(
+                lambda checked=False, f=factor: self.resize_corner(self.size() * f)
+            )
+            button.hide()
+            toolbar.addWidget(button)
+            self.size_buttons.append(button)
+        self.corner_button = QPushButton("Vista de esquina")
+        self.corner_button.clicked.connect(lambda: self.set_compact(self.full_geometry is None))
+        toolbar.addWidget(self.corner_button)
         layout.addLayout(toolbar)
         self.network_help = QLabel()
         self.network_help.setObjectName("cameraConnectionHelp")
         self.network_help.setWordWrap(True)
         self.network_help.hide()
-        layout.addWidget(self.network_help)
+        self.network_area = QWidget()
+        network_layout = QVBoxLayout(self.network_area)
+        network_layout.setContentsMargins(0, 0, 0, 0)
+        network_layout.addWidget(self.network_help)
+        layout.addWidget(self.network_area)
         self.grid = QGridLayout()
         layout.addLayout(self.grid, 1)
         for index, access in enumerate(Access):
@@ -344,6 +386,67 @@ class CameraCentral(QDialog):
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.refresh)
         QApplication.instance().aboutToQuit.connect(self.close)
+
+    def set_compact(self, compact):
+        if compact == (self.full_geometry is not None):
+            return
+        if compact:
+            self.full_geometry = self.saveGeometry()
+            self.full_focus = self.focused
+            if self.focused is not None:
+                self.focus_camera(self.focused)
+            if self.isMaximized():
+                self.showNormal()
+        else:
+            self.corner_size = self.size()
+        for control in (*self.full_controls, self.network_area):
+            control.setVisible(not compact)
+        for panel in self.panels.values():
+            panel.details.setVisible(not compact)
+            panel.transport.setVisible(not compact)
+            panel.layout().setContentsMargins(*((6, 4, 6, 4) if compact else (12, 10, 12, 12)))
+            panel.video.setMinimumSize(QSize(90, 48) if compact else QSize(120, 75))
+        self.live_count.setStyleSheet("font-size: 14px;" if compact else "")
+        for button in self.size_buttons:
+            button.setVisible(compact)
+        self.corner_button.setText("Volver a la Central" if compact else "Vista de esquina")
+        self.layout().activate()
+        if compact:
+            self.resize_corner(self.corner_size, dock=True)
+        else:
+            self.restoreGeometry(self.full_geometry)
+            self.full_geometry = None
+            if self.full_focus is not None:
+                self.focus_camera(self.full_focus)
+
+    def resize_corner(self, size, dock=False):
+        area = self.screen().availableGeometry().adjusted(8, 8, -8, -8)
+        margins = self.windowHandle().frameMargins()
+        anchor = area.bottomRight() if dock else self.frameGeometry().bottomRight()
+        self.resize(size.boundedTo(area.marginsRemoved(margins).size()))
+        frame = self.frameGeometry().size()
+        right = min(area.right(), anchor.x())
+        bottom = min(area.bottom(), anchor.y())
+        super().move(
+            QPoint(
+                max(area.left(), right - frame.width() + 1),
+                max(area.top(), bottom - frame.height() + 1),
+            )
+        )
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
+            QTimer.singleShot(0, self, self._minimize_to_corner)
+
+    def _minimize_to_corner(self):
+        if (
+            self.isMinimized()
+            and self.isVisible()
+            and not (self.parentWidget() and self.parentWidget().isMinimized())
+        ):
+            self.showNormal()
+            self.set_compact(True)
 
     def activate_all(self):
         if self.wifi_preset is CAMPUS_STREAMS:

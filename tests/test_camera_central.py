@@ -99,14 +99,15 @@ def test_four_camera_lifecycle(qtbot, tmp_path):
         assert panels[s].isHidden()
         streams = center.streams.copy()
         center.showMinimized()
-        qtbot.waitUntil(center.isMinimized)
+        qtbot.waitUntil(lambda: center.full_geometry is not None and not center.isMinimized())
+        assert all(p.isVisible() and p.details.isHidden() for p in panels.values())
         keys = [panels[a].video.image.cacheKey() for a in (n, s)]
         qtbot.waitUntil(
             lambda: all(
                 panels[a].video.image.cacheKey() != k for a, k in zip((n, s), keys, strict=True)
             )
         )
-        center.showNormal()
+        center.corner_button.click()
         assert center.focused == n
         assert center.streams == streams
         center.focus_camera(n)
@@ -285,6 +286,25 @@ def test_one_click_from_dashboard_recovers_a_late_camera(
             )
             assert center.live_count.text() == "4 de 4 cámaras en vivo"
             streams = center.streams.copy()
+            original = center.geometry()
+            center.corner_button.click()
+            compact = center.size()
+            assert compact.width() < original.width() and compact.height() < original.height()
+            area = center.screen().availableGeometry()
+            assert (
+                center.frameGeometry().bottomRight() - area.bottomRight()
+            ).manhattanLength() < 40
+            center.size_buttons[1].click()
+            assert center.width() > compact.width()
+            center.size_buttons[0].click()
+            assert center.live_count.text() == "4 de 4 cámaras en vivo"
+            keys = {a: p.video.image.cacheKey() for a, p in center.panels.items()}
+            qtbot.waitUntil(
+                lambda: all(center.panels[a].video.image.cacheKey() != k for a, k in keys.items())
+            )
+            assert center.streams == streams
+            center.corner_button.click()
+            assert center.size() == original.size()
             center.focus_camera(Access.NORTH)
             center.showMinimized()
             view.click()

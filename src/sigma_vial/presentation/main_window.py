@@ -830,6 +830,7 @@ class MainWindow(QMainWindow):
             self.camera_central.showNormal()
         else:
             self.camera_central.show()
+        self.camera_central.set_compact(False)
         self.camera_central.raise_()
         self.camera_central.activateWindow()
         self.camera_central.activate_all()
