@@ -140,6 +140,25 @@ def test_windows_wifi_output_distinguishes_current_and_visible_ssids():
     assert wlan_ssids(output) == {b"SIGMA-VIAL-Prueba-cf98", b"iPhone de Isaid"}
 
 
+def test_processor_retry_respects_selected_campus_network(qtbot, settings, monkeypatch):
+    from types import SimpleNamespace
+
+    from sigma_vial.presentation import wifi_panel
+
+    panel = WifiPanel(settings=settings)
+    qtbot.addWidget(panel)
+    settings.setValue("red_wifi", "ceipa")
+    monkeypatch.setattr(wifi_panel, "QSettings", lambda *_: settings)
+    panel.wlan = SimpleNamespace(
+        arguments=lambda: ["wlan", "show", "interfaces"],
+        readAllStandardOutput=lambda: b" SSID : Estudiantes-CEIPA\r\n",
+        start=lambda *_: pytest.fail("El procesador intentó cambiar la red del campus"),
+    )
+    panel.check_network = True
+    panel._wlan_finished(0, None)
+    assert not panel.check_network
+
+
 def test_camera_replaces_only_north_and_decision_requires_current_calibration(qtbot, settings):
     server = QTcpServer()
     assert server.listen(QHostAddress.SpecialAddress.LocalHost, 5050)

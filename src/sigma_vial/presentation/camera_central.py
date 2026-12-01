@@ -28,7 +28,11 @@ from sigma_vial.infrastructure.live_stream import LiveStream
 from sigma_vial.infrastructure.north_alignment import NorthAlignment, same_guides
 from sigma_vial.infrastructure.presentation_wifi import PRESENTATION_SSID
 from sigma_vial.infrastructure.usb_camera import NorthCalibration, com_port
-from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
+from sigma_vial.infrastructure.wifi_camera import (
+    CAMPUS_STREAMS,
+    PRESENTATION_STREAMS,
+    is_esp32_stream,
+)
 from sigma_vial.presentation.camera_wifi_join import CameraWifiJoin
 
 SUGGESTED_URL = "http://172.20.10.2/stream"
@@ -253,6 +257,9 @@ class CameraCentral(QDialog):
         self.setWindowTitle("SIGMA VIAL · Central de Monitoreo")
         self.resize(1024, 700)
         self.settings = settings if settings is not None else QSettings("SIGMA VIAL", "Cámaras")
+        self.wifi_preset = (
+            CAMPUS_STREAMS if self.settings.value("red_wifi") == "ceipa" else PRESENTATION_STREAMS
+        )
         self.urls = {}
         try:
             saved = json.loads(self.settings.value("accesos", "{}", type=str))
@@ -297,7 +304,14 @@ class CameraCentral(QDialog):
         settings_button.setText("Ajustes")
         settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(settings_button)
-        menu.addAction("Usar las cámaras Wi-Fi del procesador", self.configure_wifi_cameras)
+        menu.addAction(
+            "Usar las cámaras de Estudiantes-CEIPA",
+            lambda: self.configure_wifi_cameras(CAMPUS_STREAMS),
+        )
+        menu.addAction(
+            "Usar las cámaras Wi-Fi del procesador",
+            lambda: self.configure_wifi_cameras(PRESENTATION_STREAMS),
+        )
         menu.addAction("Detectar y conectar las cuatro cámaras USB", self.configure_usb_cameras)
         menu.addSeparator()
         menu.addAction(
@@ -328,10 +342,11 @@ class CameraCentral(QDialog):
         self.network_help.hide()
         if self.waiting_for_wifi:
             return
+        join_processor = sys.platform == "win32" and self.wifi_preset is PRESENTATION_STREAMS
         # Un acceso movido conserva su cámara; una misma URL solo ocupa una tarjeta.
         defaults = {
             access: url
-            for access, url in PRESENTATION_STREAMS.items()
+            for access, url in self.wifi_preset.items()
             if access not in self.urls and url not in self.urls.values()
         }
         if defaults:
@@ -340,12 +355,12 @@ class CameraCentral(QDialog):
         for access, url in self.urls.items():
             if access in self.active:
                 continue
-            if sys.platform == "win32" and url in PRESENTATION_STREAMS.values():
+            if join_processor and url in PRESENTATION_STREAMS.values():
                 self.waiting_for_wifi.add(access)
                 self.panels[access].status("Esperando Wi-Fi…", "Cancelar")
             else:
                 self.start(access)
-        if self.waiting_for_wifi or (sys.platform == "win32" and self._wifi_video_missing()):
+        if self.waiting_for_wifi or (join_processor and self._wifi_video_missing()):
             self.next_wifi_check = None
             self.wifi_join.start()
         self.update_group_controls()
@@ -413,12 +428,14 @@ class CameraCentral(QDialog):
             self.network_help.show()
         self.update_group_controls()
 
-    def configure_wifi_cameras(self):
+    def configure_wifi_cameras(self, preset=PRESENTATION_STREAMS):
         self._end_wifi_join()
-        for access, url in PRESENTATION_STREAMS.items():
+        self.wifi_preset = preset
+        self.settings.setValue("red_wifi", "ceipa" if preset is CAMPUS_STREAMS else "presentacion")
+        for access, url in preset.items():
             if self.urls.get(access) != url:
                 self.stop(access)
-        self.urls.update(PRESENTATION_STREAMS)
+        self.urls.update(preset)
         self.save()
         self.activate_all()
 
@@ -461,7 +478,8 @@ class CameraCentral(QDialog):
             self.stop(access)
         for stream in self.streams.values():
             if hasattr(stream, "wait") and stream.isRunning():
-                stream.wait(3000)
+                # La resolución de nombres del campus puede durar más que una lectura HTTP.
+                stream.wait()
         self.streams.clear()
         super().closeEvent(event)
 
@@ -723,7 +741,9 @@ class CameraCentral(QDialog):
                 continue
             if not stream.isRunning() or monotonic() - stream.last_received > 5:
                 detail = stream.error or f"{url} no está enviando imágenes."
-                if url in PRESENTATION_STREAMS.values():
+                if is_esp32_stream(url) or (
+                    self.wifi_preset is CAMPUS_STREAMS and not com_port(url)
+                ):
                     stream.stopping.set()
                     self.retry_at[url] = monotonic() + WIFI_RETRY_SECONDS
                     self.idle(access)
@@ -748,7 +768,11 @@ class CameraCentral(QDialog):
                 panel.state.setToolTip("")
                 panel.connection_help.clear()
                 panel.connection_help.hide()
-                if sys.platform == "win32" and url in PRESENTATION_STREAMS.values():
+                if (
+                    sys.platform == "win32"
+                    and self.wifi_preset is PRESENTATION_STREAMS
+                    and url in PRESENTATION_STREAMS.values()
+                ):
                     self.network_help.hide()
                     self.next_wifi_check = monotonic() + WIFI_RECHECK_SECONDS
                 if access is Access.NORTH:

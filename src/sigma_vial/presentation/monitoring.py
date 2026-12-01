@@ -125,7 +125,7 @@ class MonitoringCenter(QDialog):
     readingFailed = Signal(str)
     sessionReset = Signal()
 
-    def __init__(self, owner, embedded=False):
+    def __init__(self, owner, embedded=False, *, plate_reader_enabled=False):
         super().__init__(owner)
         self.owner = owner
         self.embedded = embedded
@@ -150,22 +150,6 @@ class MonitoringCenter(QDialog):
         self.running_video = False
         self.error = ""
         self.expanded = []
-        from sigma_vial.application.identification import IdentificationSession
-        from sigma_vial.infrastructure.plate_ocr import TesseractPlateReader
-
-        self.identification = IdentificationSession(owner.registry)
-        self.ocr_reader = TesseractPlateReader()
-        self.ocr_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sigma-ocr")
-        self.ocr_future = None
-        self.ocr_submitted_generation = -1
-        self.ocr_start = time.monotonic()
-        self.ocr_last_submit = -1.0
-        self.ocr_target = None
-        self.ocr_snapshot = None
-        self.ocr_displayed_track = None
-        self.external_crop = None
-        self.external_track = 0
-
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
         self.mode = QComboBox()
@@ -174,9 +158,10 @@ class MonitoringCenter(QDialog):
                 "Percepción simulada",
                 "Video local · píxeles",
                 "Captura del simulador · prueba de píxeles",
-                "Identificación · cámara trasera sintética / recorte OCR",
             )
         )
+        if plate_reader_enabled:
+            self.mode.addItem("Identificación · cámara trasera sintética / recorte OCR")
         self.mode.currentIndexChanged.connect(self.change_mode)
         controls.addWidget(self.mode)
         load = QPushButton("Abrir video local")
@@ -233,6 +218,41 @@ class MonitoringCenter(QDialog):
             grid.addWidget(container, i // 2, i % 2)
         self.camera_grid = grid_widget
         splitter.addWidget(grid_widget)
+        self.plate_panel = None
+        if plate_reader_enabled:
+            self._build_plate_panel()
+            splitter.addWidget(self.plate_panel)
+        self.detail = QLabel("Selecciona un recuadro para ver su trayectoria y estado.")
+        self.detail.setWordWrap(True)
+        splitter.addWidget(self.detail)
+        splitter.setSizes([650, 70])
+        layout.addWidget(splitter)
+        self.timer = QTimer(self)
+        self.timer.setInterval(200)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.timeout.connect(
+            lambda: self.describe(self.selected_track) if self.selected_track else None
+        )
+        self.timer.start()
+        self.video_start = time.monotonic()
+
+    def _build_plate_panel(self):
+        from sigma_vial.application.identification import IdentificationSession
+        from sigma_vial.infrastructure.plate_ocr import TesseractPlateReader
+
+        self.identification = IdentificationSession(self.owner.registry)
+        self.ocr_reader = TesseractPlateReader()
+        self.ocr_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sigma-ocr")
+        self.ocr_future = None
+        self.ocr_submitted_generation = -1
+        self.ocr_start = time.monotonic()
+        self.ocr_last_submit = -1.0
+        self.ocr_target = None
+        self.ocr_snapshot = None
+        self.ocr_displayed_track = None
+        self.external_crop = None
+        self.external_track = 0
+
         self.plate_panel = QWidget()
         plate_layout = QVBoxLayout(self.plate_panel)
         plate_controls = QHBoxLayout()
@@ -270,24 +290,6 @@ class MonitoringCenter(QDialog):
         plate_layout.addWidget(QLabel("Eventos de identificación (máximo 200):"))
         plate_layout.addWidget(self.plate_events)
         self.plate_panel.hide()
-        splitter.addWidget(self.plate_panel)
-        self.detail = QLabel(
-            "Selecciona un recuadro: trayectoria, primera/última "
-            "observación y estado. Placas reales: Sin lectura "
-            "(sin OCR)."
-        )
-        self.detail.setWordWrap(True)
-        splitter.addWidget(self.detail)
-        splitter.setSizes([650, 70])
-        layout.addWidget(splitter)
-        self.timer = QTimer(self)
-        self.timer.setInterval(200)
-        self.timer.timeout.connect(self.refresh)
-        self.timer.timeout.connect(
-            lambda: self.describe(self.selected_track) if self.selected_track else None
-        )
-        self.timer.start()
-        self.video_start = time.monotonic()
 
     def reset_tracking(self):
         self.generation += 1
@@ -323,7 +325,8 @@ class MonitoringCenter(QDialog):
     def change_mode(self):
         self.error = ""
         self.camera_grid.setVisible(self.mode.currentIndex() != 3)
-        self.plate_panel.setVisible(self.mode.currentIndex() == 3)
+        if self.plate_panel is not None:
+            self.plate_panel.setVisible(self.mode.currentIndex() == 3)
         for access, view in self.views.items():
             view.canvas.clear()
             self.captions[access].setText(
@@ -462,10 +465,8 @@ class MonitoringCenter(QDialog):
                 coverage_fraction=(camera.end - camera.start) * 2 / picture.height(),
             )
         self.status.setText(
-            "Percepción simulada · imágenes del plano; recuadros "
-            "y tipo conocidos del escenario. Velocidad en unidades "
-            "simuladas; placa: Lectura simulada en el plano "
-            "general."
+            "Percepción simulada · imágenes del plano, recuadros y tipos de vehículo "
+            "del escenario. Velocidad en unidades simuladas."
         )
 
     def process_pixels(self, frame):
@@ -525,7 +526,7 @@ class MonitoringCenter(QDialog):
                     queue_count = summary.queue
                     self.status.setText(
                         f"Visión por píxeles · {len(detections)} detecciones "
-                        f"· velocidad px/s · placas: Sin lectura. Video local "
+                        f"· velocidad px/s. Video local "
                         f"no reacciona a los semáforos; no está conectado "
                         f"al controlador. Cola: {queue_count}; "
                         f"ocupación: {len(summary.detections)}; "
@@ -759,9 +760,7 @@ class MonitoringCenter(QDialog):
             f"· {track.state} · primera {track.first_seen:.2f} "
             f"s / última {track.last_seen:.2f} s · {len(track.history)} "
             f"puntos de trayectoria · velocidad {track.speed:.1f} "
-            f"en unidades de la fuente · placa: Sin lectura en "
-            f"píxeles. Datos del escenario y Lectura simulada "
-            f"disponibles solo en la selección del plano."
+            f"en unidades de la fuente."
         )
 
     def expand(self, access):
@@ -788,6 +787,7 @@ class MonitoringCenter(QDialog):
                 self.future.add_done_callback(lambda future: source.close())
         elif source:
             source.close()
-        self.ocr_executor.shutdown(wait=False, cancel_futures=True)
+        if self.plate_panel is not None:
+            self.ocr_executor.shutdown(wait=False, cancel_futures=True)
         self.executor.shutdown(wait=False, cancel_futures=True)
         super().closeEvent(event)

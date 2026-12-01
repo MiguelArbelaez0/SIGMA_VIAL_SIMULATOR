@@ -26,6 +26,8 @@ Por defecto las cuatro filas provienen de `Simulation.observations()`. Al activa
 
 ## Instalación y diagnóstico
 
+El entorno de campus `esp32dev` anuncia `sigma-procesador.local` al obtener su IP. Las cámaras con perfiles `ceipa_*` usan ese nombre para enviar sus imágenes al puerto 5051. SIGMA VIAL también puede consultar el procesador por USB. La Central recibe el video directamente de cada cámara.
+
 Abre esta carpeta en VS Code con PlatformIO. Para preparar el entorno de presentación en otro equipo, proporciona el archivo privado `include/ap_local.h` con las macros de texto `SIGMA_AP_SSID` y `SIGMA_AP_PASSWORD`. El entorno alternativo `esp32dev` usa DHCP en Estudiantes-CEIPA y toma la contraseña de la macro `SIGMA_WIFI_PASSWORD` en `include/wifi_local.h`. Git ignora ambos archivos.
 
 Desde esta carpeta, con el monitor cerrado y el ESP32 identificado en COM3, estos comandos compilan e instalan el firmware de presentación:

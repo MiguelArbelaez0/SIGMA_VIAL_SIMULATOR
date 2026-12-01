@@ -12,6 +12,22 @@ Para instalar, identifica el puerto con `pio device list` antes y después de de
 
 Para la presentación USB, conecta ambas placas al PC. En **Cambiar dirección** introduce el puerto del procesador (`COM3` en el equipo verificado). En **Central de Monitoreo → Norte → Opciones → Editar URL** introduce solo el puerto de la cámara (`COM4`). SIGMA VIAL recuerda ambos valores.
 
+### Cuatro cámaras en Estudiantes-CEIPA
+
+Cada cámara se conecta como cliente, recibe su IP por DHCP y anuncia su nombre por mDNS. Guarda la contraseña en la macro `SIGMA_WIFI_PASSWORD` de `include/wifi_local.h`, un archivo local ignorado por Git.
+
+| Acceso | Entorno PlatformIO | Dirección del video |
+| --- | --- | --- |
+| Norte | `ceipa_norte` | `http://sigma-cam-norte.local/stream` |
+| Sur | `ceipa_sur` | `http://sigma-cam-sur.local/stream` |
+| Oriente | `ceipa_oriente` | `http://sigma-cam-oriente.local/stream` |
+| Occidente | `ceipa_occidente` | `http://sigma-cam-occidente.local/stream` |
+
+1. Para la primera carga, conecta las cámaras al PC por USB de datos. En esta carpeta ejecuta `pio run -e ceipa_norte` para compilar Norte. Tras identificar esa placa en `pio device list`, añade `-t upload --upload-port PUERTO` al comando. Repite con el entorno y el puerto de cada acceso.
+2. El monitor serie a 460800 baudios muestra la IP y la URL tras obtener DHCP. Con las placas configuradas puedes alimentarlas desde el enchufe.
+3. Con el PC en **Estudiantes-CEIPA**, selecciona **Ver las 4 cámaras → Ajustes → Usar las cámaras de Estudiantes-CEIPA** una vez. En adelante basta con **Ver las 4 cámaras**. Si el nombre local no resuelve, usa **Opciones → Editar URL** e introduce la URL con la IP anunciada por esa cámara. Para probar el acceso directo desde el navegador, cierra la transmisión del mismo acceso en la Central.
+4. Si el monitor anuncia IP pero el PC tampoco recibe video por esa IP, comprueba con el administrador si la red permite conexiones entre clientes. El video se puede ver sin el procesador. Para enviarle además las imágenes por el puerto 5051, el procesador debe usar su entorno de campus `esp32dev` y ser accesible como `sigma-procesador.local`.
+
 ### Cámaras alimentadas desde el enchufe
 
 1. Conecta el procesador al PC por USB y alimenta las cámaras. Cada placa con su perfil de acceso se une a la red del procesador.

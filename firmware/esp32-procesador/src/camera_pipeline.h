@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <WiFi.h>
 #include <img_converters.h>
 
@@ -116,7 +118,8 @@ private:
     WiFiServer server{5051};
     WiFiClient client;
     uint8_t jpeg[64 * 1024]{};
-    uint8_t pixels[80 * 60 * 2]{};
+    static constexpr size_t pixelBytes = 80 * 60 * 2;
+    std::unique_ptr<uint8_t[]> pixels;
     uint8_t header[13]{};
     CameraState cameras[cameraCount]{};
     uint8_t activeCamera = 0;
@@ -145,18 +148,27 @@ private:
         const uint8_t y = static_cast<uint8_t>(8 + row);
         const size_t offset = (static_cast<size_t>(y) * 80 + x) * 2;
         return static_cast<uint8_t>(
-            (gray(pixels + offset - 2) + gray(pixels + offset) + gray(pixels + offset + 2)) / 3
+            (gray(pixels.get() + offset - 2) + gray(pixels.get() + offset) +
+             gray(pixels.get() + offset + 2)) / 3
         );
     }
 
     void processImage(uint8_t index, const uint8_t* data, size_t length) {
         CameraState& camera = cameras[index];
         ++camera.receivedFrames;
+        if (!pixels) {
+            pixels.reset(new (std::nothrow) uint8_t[pixelBytes]);
+            if (!pixels) {
+                camera.ready = false;
+                camera.count = unknown;
+                return;
+            }
+        }
         esp_jpeg_image_cfg_t config{};
         config.indata = const_cast<uint8_t*>(data);
         config.indata_size = length;
-        config.outbuf = pixels;
-        config.outbuf_size = sizeof(pixels);
+        config.outbuf = pixels.get();
+        config.outbuf_size = pixelBytes;
         config.out_format = JPEG_IMAGE_FORMAT_RGB565;
         config.out_scale = imageWidth == 640 ? JPEG_IMAGE_SCALE_1_8 : JPEG_IMAGE_SCALE_1_4;
         esp_jpeg_image_output_t image{};

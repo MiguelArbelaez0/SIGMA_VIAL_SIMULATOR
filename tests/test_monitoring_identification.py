@@ -16,7 +16,7 @@ def test_old_ocr_result_is_ignored_on_world_reset(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
     window.simulation.add_vehicle(Access.NORTH)
-    monitor = MonitoringCenter(window)
+    monitor = MonitoringCenter(window, plate_reader_enabled=True)
     monitor.timer.stop()
     monitor.mode.setCurrentIndex(3)
     old = Future()
@@ -56,7 +56,7 @@ def test_visible_real_ocr_registry_unknown_and_failure_does_not_stop_traffic(qtb
     vehicle.position = window.simulation.observation_source.cameras[Access.NORTH].start
     window.simulation.add_vehicle(Access.NORTH)
     plate = vehicle.plate
-    monitor = MonitoringCenter(window)
+    monitor = MonitoringCenter(window, plate_reader_enabled=True)
     monitor.show()
     monitor.mode.setCurrentIndex(3)
     qtbot.waitUntil(lambda: monitor.plate_events.count() == 1, timeout=10000)
@@ -91,7 +91,7 @@ def test_ocr_worker_failure_does_not_affect_traffic_control(qtbot):
     window.simulation.vehicles[0].position = window.simulation.observation_source.cameras[
         Access.NORTH
     ].start
-    monitor = MonitoringCenter(window)
+    monitor = MonitoringCenter(window, plate_reader_enabled=True)
     monitor.timer.stop()
     monitor.mode.setCurrentIndex(3)
     monitor.ocr_snapshot = rear_camera(window.simulation.vehicles[0], 0.1, "rear-north")

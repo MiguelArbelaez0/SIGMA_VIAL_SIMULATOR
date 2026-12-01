@@ -1,9 +1,9 @@
 # SIGMA VIAL
 
 Aplicación de escritorio de **SIGMA SOFTWARE SOLUTIONS** con simulación vial local,
-control por demanda, percepción simulada e identificación por OCR y registro SQLite.
+control por demanda y una Central de Monitoreo para cuatro cámaras. La lectura de placas está desactivada en la aplicación.
 
-![Interfaz actual de SIGMA VIAL: simulación e identificación por placa](docs/dashboard.png)
+![Captura histórica del tablero con identificación por placa](docs/dashboard.png)
 
 La captura es de la aplicación real en Windows, con una lectura de Tesseract y una
 ficha recuperada del registro ficticio. No es una imagen generada ni un fondo estático.
@@ -450,7 +450,7 @@ Evaluación reproducible: `python tools/evaluate_ocr.py`; imágenes y resultados
 
 Eventos acotados a 200, caché de consultas a 512 / 60 s; el mismo seguimiento y placa no repite evento ni consulta por fotograma dentro de ese intervalo. La identidad de seguimiento incluye cámara; reiniciar la sesión limpia evidencia y eventos, nunca el registro persistente.
 
-### Demostración visible de identificación
+### Demostración histórica de identificación (desactivada)
 
 1. Abrir **Centro de monitoreo**, seleccionar **Identificación · cámara trasera sintética / recorte OCR**.
 2. Elegir acceso y añadir vehículos desde el formulario manual, o activar llegadas automáticas.
@@ -467,11 +467,8 @@ Validación de esta etapa: 161 pruebas, incluyendo motor, interfaz, registro en 
 ## Tablero visual SIGMA actual
 
 Composición basada en la referencia de intersección inteligente: cabecera azul oscuro,
-barra fija de ejecución y reloj, tarjeta principal a la izquierda (2/3) y dos tarjetas
-a la derecha (1/3). La primera contiene **Automático** y **Agregar**; la segunda muestra
-la cámara elegida, procedencia, recorte, texto leído, estado y ficha. Los estilos,
-componentes ligeros y tarjeta de cámara están separados en `dashboard_style.py`,
-`dashboard_components.py` y `camera_card.py`.
+barra fija de ejecución y reloj, intersección a la izquierda y controles de tráfico
+y procesador a la derecha. **Ver las 4 cámaras** abre las transmisiones.
 
 - **Iniciar / Pausar / Continuar**, **Reiniciar**, velocidad y reloj simulado permanecen
   arriba. El indicador de la cabecera cambia con el estado real. El reloj es HH:MM:SS.
@@ -483,24 +480,12 @@ componentes ligeros y tarjeta de cámara están separados en `dashboard_style.py
   tipo, cantidad y cruces peatonales. Las pestañas cambian únicamente el formulario.
 - **Herramientas: detalles, sensores y pruebas** permite acceder a las métricas,
   cobertura opcional, lecturas de sensores y demostraciones técnicas existentes.
-- En la cámara principal se elige Norte, Sur, Oriente u Occidente. El recuadro turquesa
-  del plano acompaña al vehículo seguido; el recuadro de placa es geométrico. La imagen
-  trasera varía con posición, tipo y color. **Abrir recorte…** procesa una imagen propia;
-  **Cámara sintética** restaura la fuente renderizada. El selector se deshabilita mientras
-  se procesa un recorte importado, que no representa una cámara del mundo.
-- Solo una lectura confirmada recibe estado verde. La ficha y el nombre de color
-  proceden del registro consultado por OCR. Las placas no legibles permanecen sin ficha.
-  **Centro de monitoreo** conserva el laboratorio completo y sus fuentes de video;
-  la tarjeta principal no simula una cámara física que no existe.
 - Bajo 1100 píxeles las tarjetas se apilan y el cuerpo permite desplazamiento vertical.
   La cabecera y los controles generales permanecen fijos; formularios y herramientas
   admiten su propio desplazamiento sin barra horizontal ni texto reducido.
 
 La decoración de asfalto, aceras, jardineras y árboles se pinta una vez por escena.
-Vehículos y peatones mantienen objetos gráficos persistentes. El monitoreo embebido
-reutiliza el lector, sus trabajos de una sola entrada, generaciones y consultas existentes;
-es un componente vivo de la pantalla principal, no una ventana cerrada retenida. Se
-cierra con la ventana principal y no procesa mientras esta no se muestra.
+Vehículos y peatones mantienen objetos gráficos persistentes.
 
 Diferencias concretas respecto a la referencia: escena y vehículos vectoriales
 estilizados, cámara trasera simplificada y modelos ficticios del catálogo; no se
@@ -534,6 +519,10 @@ conservación de objetos estáticos. Esto no es una validación de cámaras fís
 [Guía para reproducir ambas colas](firmware/esp32-procesador/README.md) · [Captura con tráfico](docs/esp32-trafico-eo.png)
 
 ## Central de Monitoreo de cámaras Wi-Fi
+
+Para usar el Wi-Fi de la universidad, conecta el PC a **Estudiantes-CEIPA** y elige **Ver las 4 cámaras → Ajustes → Usar las cámaras de Estudiantes-CEIPA**. La Central guarda la selección en este PC. Cada cámara necesita el firmware de campus de su acceso. Consulta los [entornos, nombres de cámara y pasos de instalación](firmware/esp32-camara/README.md#cuatro-cámaras-en-estudiantes-ceipa).
+
+Para la red privada del procesador:
 
 1. En Windows, abre PowerShell en la raíz del repositorio. La central reutiliza OpenCV del extra de visión. Para instalarlo en el entorno del proyecto ejecuta `.\.venv\Scripts\python.exe -m pip install -e ".[vision]"`. Abre SIGMA VIAL con `.\.venv\Scripts\python.exe -m sigma_vial`.
 2. Alimenta el procesador y las cámaras. Pulsa **Ver las 4 cámaras** en la pantalla principal. La Central se abre, recupera las asignaciones guardadas y empieza a buscar los cuatro videos. En el primer uso toma las direcciones de Norte, Sur, Oriente y Occidente del [perfil de presentación](firmware/esp32-camara/README.md#cámaras-alimentadas-desde-el-enchufe). Windows se conecta a la red del procesador mediante su perfil Wi-Fi guardado.

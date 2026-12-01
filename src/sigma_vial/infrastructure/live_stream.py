@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+from socket import gaierror
 from threading import Event, Lock
 from time import monotonic
 
@@ -9,7 +10,7 @@ from PySide6.QtCore import QThread
 
 from sigma_vial.infrastructure.image_vision import ImageFrame, YoloXDetector, read_next_frame
 from sigma_vial.infrastructure.usb_camera import camera_jpegs, com_port
-from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS, wifi_jpegs
+from sigma_vial.infrastructure.wifi_camera import is_esp32_stream, wifi_jpegs
 
 
 class LiveStream(QThread):
@@ -40,7 +41,7 @@ class LiveStream(QThread):
         try:
             import cv2
 
-            if com_port(self.url) or self.url in PRESENTATION_STREAMS.values():
+            if com_port(self.url) or is_esp32_stream(self.url):
                 import numpy as np
 
                 frames = (
@@ -80,10 +81,12 @@ class LiveStream(QThread):
                     f"{self.url} no respondió con una imagen. Comprueba que esta cámara tenga "
                     "cargado el firmware de la carpeta firmware/esp32-camara y suficiente energía."
                 )
-            elif self.url in PRESENTATION_STREAMS.values():
+            elif is_esp32_stream(self.url):
                 self.error = "La cámara aún no ha entregado una imagen."
             else:
                 self.error = "La cámara agotó el tiempo de espera. Comprueba la red y la URL."
+        except gaierror:
+            self.error = "Nombre de cámara sin resolver. En Opciones puedes introducir su IP."
         except OSError as exc:
             if com_port(self.url):
                 self.error = (

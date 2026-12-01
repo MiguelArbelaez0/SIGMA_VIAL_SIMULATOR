@@ -14,7 +14,7 @@ class CameraCard(QFrame):
         super().__init__()
         self.setObjectName("card")
         soften_card(self)
-        self.controller = MonitoringCenter(owner, embedded=True)
+        self.controller = MonitoringCenter(owner, embedded=True, plate_reader_enabled=True)
         self.controller.mode.setCurrentIndex(3)
         self.controller.destroyed.connect(lambda: setattr(self, "controller", None))
         self.current_track = None

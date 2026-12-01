@@ -6,6 +6,9 @@
 
 #ifdef SIGMA_DEMO_AP
 #include "ap_local.h"
+#else
+#include <ESPmDNS.h>
+constexpr char CAMPUS_HOST[] = "sigma-procesador";
 #endif
 
 #if __has_include("wifi_local.h")
@@ -62,6 +65,9 @@ void serviceWifi() {
     if (WiFi.status() != WL_CONNECTED || ip == IPAddress()) {
 #endif
         if (announcedIP != IPAddress()) {
+#ifndef SIGMA_DEMO_AP
+            MDNS.end();
+#endif
             client.stop();
             closeListener();
             announcedIP = IPAddress();
@@ -76,6 +82,10 @@ void serviceWifi() {
             delay(250);
             return;
         }
+#ifndef SIGMA_DEMO_AP
+        if (announcedIP != IPAddress()) MDNS.end();
+        MDNS.begin(CAMPUS_HOST);
+#endif
         announcedIP = ip;
         Serial.printf("LISTEN IP=%s TCP=%u\n", ip.toString().c_str(), TCP_PORT);
     }
@@ -220,6 +230,7 @@ void setup() {
 #else
     if (SIGMA_WIFI_PASSWORD[0]) {
         WiFi.persistent(false);
+        WiFi.setHostname(CAMPUS_HOST);
         WiFi.mode(WIFI_STA);
         WiFi.setAutoReconnect(true);
         WiFi.begin(WIFI_SSID, SIGMA_WIFI_PASSWORD);  // DHCP por defecto.

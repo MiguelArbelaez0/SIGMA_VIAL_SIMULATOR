@@ -4,8 +4,9 @@ from PySide6.QtWidgets import QBoxLayout
 
 from sigma_vial.domain.scenario import Access
 from sigma_vial.domain.simulation import Phase
+from sigma_vial.presentation.camera_card import CameraCard
 from sigma_vial.presentation.main_window import MainWindow
-from sigma_vial.presentation.plate_camera import rear_camera
+from sigma_vial.presentation.monitoring import MonitoringCenter
 
 
 def test_large_dashboard_fits_and_small_layout_stacks(qtbot):
@@ -52,23 +53,23 @@ def test_summary_uses_real_demand_and_only_committed_next_phase(qtbot):
     assert "00:00:04" in w.clock_label.text()
 
 
-def test_camera_selection_does_not_change_world_and_does_not_invent_readings(qtbot):
+def test_normal_dashboard_and_lab_do_not_start_plate_reader(qtbot, monkeypatch):
+    from sigma_vial.infrastructure import plate_ocr
+
+    def unexpected_reader():
+        raise AssertionError("Se inició el OCR en la interfaz de tráfico")
+
+    monkeypatch.setattr(plate_ocr, "TesseractPlateReader", unexpected_reader)
     w = MainWindow()
     qtbot.addWidget(w)
+    assert not w.findChildren(CameraCard) and not w.findChildren(MonitoringCenter)
+    w._open_monitoring()
+    lab = w.monitoring_center
+    assert lab.plate_panel is None and lab.mode.count() == 3
     w._add_vehicle(Access.EAST)
-    sim = w.simulation
-    before = (sim.time, sim.phase, sim.running, len(sim.vehicles), sim.vehicle_rates.copy())
-    w.camera_card.camera.setCurrentIndex(2)
-    assert w.camera_card.controller.plate_access.currentIndex() == 2
-    assert before == (sim.time, sim.phase, sim.running, len(sim.vehicles), sim.vehicle_rates)
-    frame = rear_camera(sim.vehicles[0], 0, "rear-east")
-    w.camera_card.show_frame(frame)
-    assert sim.vehicles[0].plate not in w.camera_card.reading.text()
-    assert "Sin ficha" in w.camera_card.record.text()
-    assert w.camera_card.picture._image is not None
+    assert len(w.simulation.vehicles) == 1
     w._reset_simulation()
-    assert "Sin lectura" in w.camera_card.confirmation.text()
-    assert "Sin ficha" in w.camera_card.record.text()
+    assert not w.simulation.vehicles
 
 
 def test_dynamic_updates_keep_static_scenery(qtbot):

@@ -1,6 +1,6 @@
 """Ventana SIGMA con controles generales y formularios de llegada independientes."""
 
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -134,7 +134,6 @@ class MainWindow(QMainWindow):
         self.body.setDirection(
             QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
         )
-        self.side_panel.setMinimumHeight(760 if compact else 0)
         self.subtitle.setVisible(not compact)
         self.tabs.setMaximumHeight(320 if self.tabs.currentIndex() else 205)
         self._resize_scene_card()
@@ -156,21 +155,6 @@ class MainWindow(QMainWindow):
             self.scene_card.setMinimumHeight(0)
             self.scene_card.setMaximumHeight(16777215)
 
-    def _highlight_camera_target(self, snapshot):
-        from PySide6.QtGui import QPen
-
-        if not hasattr(self, "camera_target"):
-            self.camera_target = self.intersection_scene.addRect(
-                QRectF(), QPen(QColor("#00d7ac"), 3)
-            )
-            self.camera_target.setZValue(30)
-        identifier = snapshot.track.rsplit("-vehicle-", 1)[-1] if snapshot.track else ""
-        self.camera_target_id = int(identifier) if identifier.isdigit() else None
-        item = self.vehicle_items.get(self.camera_target_id)
-        self.camera_target.setVisible(item is not None)
-        if item is not None:
-            self.camera_target.setRect(item.sceneBoundingRect().adjusted(-5, -5, 5, 5))
-
     def _header(self) -> QFrame:
         header = QFrame()
         header.setObjectName("header")
@@ -184,9 +168,7 @@ class MainWindow(QMainWindow):
         brand.addWidget(text_label("SIGMA VIAL", "title"))
         brand.addWidget(text_label("SIGMA SOFTWARE SOLUTIONS", "company"))
         layout.addLayout(brand)
-        self.subtitle = text_label(
-            "Simulación inteligente de tráfico e identificación de placas", "subtitle"
-        )
+        self.subtitle = text_label("Simulación de tráfico y monitoreo de cámaras", "subtitle")
         layout.addWidget(self.subtitle, 1)
         self.status_dot = QLabel("●")
         self.status_dot.setStyleSheet("color: #94a8bf; font-size: 25px;")
@@ -265,11 +247,6 @@ class MainWindow(QMainWindow):
             }
             item.setPos(*positions[vehicle.access])
 
-        if hasattr(self, "camera_target"):
-            target = self.vehicle_items.get(getattr(self, "camera_target_id", None))
-            self.camera_target.setVisible(target is not None)
-            if target is not None:
-                self.camera_target.setRect(target.sceneBoundingRect().adjusted(-5, -5, 5, 5))
         active = {person.identifier for person in self.simulation.pedestrians}
         for identifier in self.pedestrian_items.keys() - active:
             self.intersection_scene.removeItem(self.pedestrian_items.pop(identifier))
@@ -391,23 +368,16 @@ class MainWindow(QMainWindow):
         self._clear_entity_items()
         self._sync_rate_fields()
         self._refresh_simulation()
-        self.camera_card.controller.reset_tracking()
-        self.camera_card.reset()
-        if hasattr(self, "camera_target"):
-            self.camera_target.hide()
 
     def _clear_entity_items(self) -> None:
         for item in (*self.vehicle_items.values(), *self.pedestrian_items.values()):
             self.intersection_scene.removeItem(item)
-        if hasattr(self, "camera_target"):
-            self.camera_target.hide()
         self.vehicle_items.clear()
         self.pedestrian_items.clear()
 
     def _load_scenario(self) -> None:
         self.simulation_timer.stop()
         self._clear_entity_items()
-        self.camera_card.controller.reset_tracking()
         self.wifi_panel.reset_samples()
         self.simulation.load_scenario(self.scenario_combo.currentData())
         self._set_sensor_interval(self.sensor_interval.value())
@@ -526,12 +496,7 @@ class MainWindow(QMainWindow):
         automatic_layout.addWidget(self.tabs)
         automatic_layout.addWidget(text_label("ⓘ  Los semáforos deciden automáticamente.", "muted"))
         layout.addWidget(automatic_card)
-        from sigma_vial.presentation.camera_card import CameraCard
-
         layout.addWidget(self.wifi_panel)
-        self.camera_card = CameraCard(self)
-        self.camera_card.controller.framePublished.connect(self._highlight_camera_target)
-        layout.addWidget(self.camera_card, 1)
         diagnostics = QWidget()
         info_layout = QVBoxLayout(diagnostics)
         info_layout.setContentsMargins(0, 0, 0, 0)
@@ -600,6 +565,7 @@ class MainWindow(QMainWindow):
         diagnostic_scroll.setMinimumHeight(70)
         diagnostic_scroll.setMaximumHeight(220)
         self._fold(layout, "Herramientas: detalles, sensores y pruebas", diagnostic_scroll)
+        layout.addStretch()
         panel.setMinimumWidth(330)
         return panel
 
@@ -846,8 +812,7 @@ class MainWindow(QMainWindow):
                     f"Datos del escenario: {vehicle.plate} · {vehicle.kind.value[0]} "
                     f"· {vehicle.brand} · {vehicle.model}\n"
                     + (
-                        f"Detección simulada: {detection.track_id} · {detection.state} "
-                        f"· Lectura simulada: {detection.plate}"
+                        f"Detección simulada: {detection.track_id} · {detection.state}"
                         if detection
                         else "Sin detección activa en cobertura."
                     )
@@ -894,8 +859,6 @@ class MainWindow(QMainWindow):
             self.camera_central.close()
         self.wifi_panel.disconnect_device()
         self.simulation_timer.stop()
-        if self.camera_card.controller is not None:
-            self.camera_card.controller.close()
         if getattr(self, "monitoring_center", None) is not None:
             self.monitoring_center.close()
         super().closeEvent(event)

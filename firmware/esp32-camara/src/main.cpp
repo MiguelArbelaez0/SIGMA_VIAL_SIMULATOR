@@ -55,9 +55,14 @@ bool initializeCamera() {
 constexpr char SSID[] = SIGMA_AP_SSID;
 #define CAMERA_PASSWORD SIGMA_AP_PASSWORD
 #else
+#include <ESPmDNS.h>
 #include "wifi_local.h"
 constexpr char SSID[] = "Estudiantes-CEIPA";
 #define CAMERA_PASSWORD SIGMA_WIFI_PASSWORD
+constexpr const char* cameraNames[] = {
+    "sigma-cam-norte", "sigma-cam-sur", "sigma-cam-oriente", "sigma-cam-occidente"
+};
+static_assert(CAMERA_SLOT_ID >= 0 && CAMERA_SLOT_ID < 4, "Acceso de camara invalido");
 #endif
 httpd_handle_t server = nullptr;
 IPAddress announced;
@@ -68,14 +73,28 @@ uint32_t nextWifiReconnect = 0;
 int lastWifiStatus = -2;
 bool uplinkAnnounced = false;
 uint32_t nextUplinkDiagnostic = 0;
+#ifdef SIGMA_CAMARA_PRESENTACION
+const IPAddress processorIP(192, 168, 4, 1);
+#else
+IPAddress processorIP;
+uint32_t nextLookup = 0;
+#endif
 
 void forwardFrameToProcessor(const camera_fb_t* frame) {
     if (!WiFi.isConnected() || static_cast<int32_t>(millis() - nextProcessorFrame) < 0) return;
     nextProcessorFrame = millis() + 1600;
     if (!frame || frame->format != PIXFORMAT_JPEG) return;
+#ifndef SIGMA_CAMARA_PRESENTACION
+    if (processorIP == IPAddress()) {
+        if (static_cast<int32_t>(millis() - nextLookup) < 0) return;
+        nextLookup = millis() + 5000;
+        processorIP = MDNS.queryHost("sigma-procesador", 300);
+        if (processorIP == IPAddress()) return;
+    }
+#endif
     WiFiClient client;
     client.setTimeout(500);
-    if (client.connect(IPAddress(192, 168, 4, 1), 5051, 400)) {
+    if (client.connect(processorIP, 5051, 400)) {
         uint8_t header[13] = {'S', 'V', 'I', '1', cameraSlot};
         header[5] = static_cast<uint8_t>(frame->width);
         header[6] = static_cast<uint8_t>(frame->width >> 8);
@@ -95,9 +114,14 @@ void forwardFrameToProcessor(const camera_fb_t* frame) {
                           static_cast<unsigned>(frame->len));
             uplinkAnnounced = true;
         }
-    } else if (static_cast<int32_t>(millis() - nextUplinkDiagnostic) >= 0) {
-        nextUplinkDiagnostic = millis() + 5000;
-        Serial.printf("UPLINK slot=%u sin respuesta TCP 5051\n", cameraSlot);
+    } else {
+#ifndef SIGMA_CAMARA_PRESENTACION
+        processorIP = IPAddress();
+#endif
+        if (static_cast<int32_t>(millis() - nextUplinkDiagnostic) >= 0) {
+            nextUplinkDiagnostic = millis() + 5000;
+            Serial.printf("UPLINK slot=%u sin respuesta TCP 5051\n", cameraSlot);
+        }
     }
 }
 
@@ -164,12 +188,17 @@ void setup() {
     initializeCamera();
 #ifndef SIGMA_CAMARA_USB
     WiFi.persistent(false);
+#ifndef SIGMA_CAMARA_PRESENTACION
+    WiFi.setHostname(cameraNames[cameraSlot]);
+#endif
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+#ifdef SIGMA_CAMARA_PRESENTACION
     WiFi.config(
         IPAddress(192, 168, 4, cameraIpSuffix), IPAddress(192, 168, 4, 1),
         IPAddress(255, 255, 255, 0)
     );
+#endif
     WiFi.begin(SSID, CAMERA_PASSWORD);
     nextProcessorFrame = millis() + cameraSlot * 400;
     nextWifiReconnect = millis() + 5000;
@@ -246,11 +275,28 @@ void loop() {
         nextWifiReconnect = millis() + 5000;
         WiFi.reconnect();
     }
-    if (!cameraReady) return;
     if (!WiFi.isConnected()) {
+#ifndef SIGMA_CAMARA_PRESENTACION
+        if (announced != IPAddress()) MDNS.end();
+        processorIP = IPAddress();
+#endif
         announced = IPAddress();
         return;
     }
+    const IPAddress ip = WiFi.localIP();
+    if (ip == IPAddress()) return;
+    if (ip != announced) {
+#ifndef SIGMA_CAMARA_PRESENTACION
+        if (announced != IPAddress()) MDNS.end();
+        if (MDNS.begin(cameraNames[cameraSlot])) {
+            MDNS.addService("http", "tcp", 80);
+        }
+#endif
+        announced = ip;
+        Serial.printf("CAMARA IP=%s URL=http://%s/stream\n",
+                      ip.toString().c_str(), ip.toString().c_str());
+    }
+    if (!cameraReady) return;
     if (!server) {
         httpd_config_t config = HTTPD_DEFAULT_CONFIG();
         config.send_wait_timeout = 3;
@@ -264,12 +310,6 @@ void loop() {
             server = nullptr;
             return;
         }
-    }
-    const IPAddress ip = WiFi.localIP();
-    if (ip != announced) {
-        announced = ip;
-        Serial.printf("CAMARA IP=%s URL=http://%s/stream\n",
-                      ip.toString().c_str(), ip.toString().c_str());
     }
     if (cameraReady && WiFi.isConnected() &&
         static_cast<int32_t>(millis() - nextProcessorFrame) >= 0) {

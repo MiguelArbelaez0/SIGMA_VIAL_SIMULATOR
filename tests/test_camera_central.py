@@ -220,6 +220,31 @@ def test_wifi_camera_recovers_after_live_stream_closes(monkeypatch):
     assert list(frames) == []
 
 
+def test_campus_preset_persists_and_streams_without_switching_windows_wifi(
+    qtbot, tmp_path, monkeypatch
+):
+    from sigma_vial.infrastructure.wifi_camera import CAMPUS_STREAMS
+
+    settings = QSettings(str(tmp_path / "campus.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(CameraWifiJoin, "start", lambda *_: pytest.fail("Cambio de red en CEIPA"))
+    with ExitStack() as servers:
+        for access in Access:
+            url, _ = servers.enter_context(camera_server((30, 80, 160)))
+            monkeypatch.setitem(CAMPUS_STREAMS, access, url)
+        center = CameraCentral(None, settings)
+        qtbot.addWidget(center)
+        center.configure_wifi_cameras(CAMPUS_STREAMS)
+        qtbot.waitUntil(lambda: center.live_count.text() == "4 de 4 cámaras en vivo")
+        center.close()
+        restored = CameraCentral(None, settings)
+        qtbot.addWidget(restored)
+        assert restored.wifi_preset is CAMPUS_STREAMS
+        assert restored.urls == CAMPUS_STREAMS
+        restored.activate_all()
+        qtbot.waitUntil(lambda: restored.live_count.text() == "4 de 4 cámaras en vivo")
+        restored.close()
+
+
 def test_one_click_from_dashboard_recovers_a_late_camera(
     monkeypatch, qtbot, tmp_path, wifi_disponible
 ):

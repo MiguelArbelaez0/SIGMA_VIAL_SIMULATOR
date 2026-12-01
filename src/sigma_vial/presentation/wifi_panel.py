@@ -251,7 +251,8 @@ class WifiPanel(QGroupBox):
             return
         if args == ["wlan", "show", "interfaces"] and names == {b"Estudiantes-CEIPA"}:
             self.check_network = False
-            self.wlan.start("netsh", ["wlan", "connect", f"name={PRESENTATION_SSID}"])
+            if QSettings("SIGMA VIAL", "Cámaras").value("red_wifi") != "ceipa":
+                self.wlan.start("netsh", ["wlan", "connect", f"name={PRESENTATION_SSID}"])
 
     def connect_device(self):
         ip = QHostAddress(self.address.text().strip())

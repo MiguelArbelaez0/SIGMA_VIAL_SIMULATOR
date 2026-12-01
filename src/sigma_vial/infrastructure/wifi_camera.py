@@ -13,6 +13,13 @@ PRESENTATION_STREAMS = {
     Access.EAST: "http://192.168.4.242/stream",
     Access.WEST: "http://192.168.4.243/stream",
 }
+CAMPUS_STREAMS = {
+    access: f"http://sigma-cam-{access.value.lower()}.local/stream" for access in Access
+}
+
+
+def is_esp32_stream(url):
+    return url in PRESENTATION_STREAMS.values() or url in CAMPUS_STREAMS.values()
 
 
 def wifi_jpegs(url, stopping):
