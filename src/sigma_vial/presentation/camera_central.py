@@ -26,15 +26,9 @@ from sigma_vial.domain.scenario import Access
 from sigma_vial.infrastructure.live_stream import LiveStream
 from sigma_vial.infrastructure.north_alignment import NorthAlignment, same_guides
 from sigma_vial.infrastructure.usb_camera import NorthCalibration, com_port
+from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
 
 SUGGESTED_URL = "http://172.20.10.2/stream"
-PRESENTATION_STREAMS = {
-    Access.NORTH: "http://192.168.4.240/stream",
-    Access.SOUTH: "http://192.168.4.241/stream",
-    Access.EAST: "http://192.168.4.242/stream",
-    Access.WEST: "http://192.168.4.243/stream",
-}
-
 CENTRAL_STYLE = """
 QDialog#cameraCentral { background: #101d2c; }
 QFrame#cameraPanel { background: #203247; border: 1px solid #64788d; border-radius: 8px; }

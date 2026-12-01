@@ -149,6 +149,45 @@ def test_wifi_preset_saves_each_access_and_starts_all_four(qtbot, tmp_path):
     assert restored.urls == expected
 
 
+def test_wifi_camera_decodes_frames_while_other_accesses_are_offline(monkeypatch, qtbot, tmp_path):
+    from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS
+
+    settings = QSettings(str(tmp_path / "cameras.ini"), QSettings.Format.IniFormat)
+    center = CameraCentral(None, settings)
+    qtbot.addWidget(center)
+    with camera_server((255, 0, 0)) as (url, _):
+        for access in Access:
+            endpoint = url if access == Access.EAST else f"http://127.0.0.1:1/{access.name}"
+            monkeypatch.setitem(PRESENTATION_STREAMS, access, endpoint)
+        center.configure_wifi_cameras()
+        east = center.panels[Access.EAST]
+        qtbot.waitUntil(lambda: east.state.text() == "En vivo")
+        assert east.video.image.pixelColor(119, 40).blue() > 180
+        first = east.video.image.cacheKey()
+        qtbot.waitUntil(lambda: first != east.video.image.cacheKey())
+        qtbot.waitUntil(
+            lambda: all(
+                center.panels[access].state.text() == "Sin señal"
+                for access in (Access.NORTH, Access.SOUTH, Access.WEST)
+            ),
+            timeout=5000,
+        )
+        center.close()
+
+
+def test_wifi_camera_recovers_after_live_stream_closes(monkeypatch):
+    from sigma_vial.infrastructure import wifi_camera
+
+    chunks = iter(([b"first"], [b"second"]))
+    monkeypatch.setattr(wifi_camera, "_read_stream", lambda *_: next(chunks))
+    stopping = Event()
+    frames = wifi_camera.wifi_jpegs("http://192.168.4.242/stream", stopping)
+    assert next(frames) == (b"first", None, None)
+    assert next(frames) == (b"second", None, None)
+    stopping.set()
+    assert list(frames) == []
+
+
 def test_usb_timeout_explains_how_to_recover(monkeypatch):
     from sigma_vial.infrastructure import live_stream
 

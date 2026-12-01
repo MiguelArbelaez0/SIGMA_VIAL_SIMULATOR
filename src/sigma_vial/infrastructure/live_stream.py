@@ -9,6 +9,7 @@ from PySide6.QtCore import QThread
 
 from sigma_vial.infrastructure.image_vision import ImageFrame, YoloXDetector, read_next_frame
 from sigma_vial.infrastructure.usb_camera import camera_jpegs, com_port
+from sigma_vial.infrastructure.wifi_camera import PRESENTATION_STREAMS, wifi_jpegs
 
 
 class LiveStream(QThread):
@@ -39,12 +40,15 @@ class LiveStream(QThread):
         try:
             import cv2
 
-            if com_port(self.url):
+            if com_port(self.url) or self.url in PRESENTATION_STREAMS.values():
                 import numpy as np
 
-                for jpeg, token, count in camera_jpegs(
-                    self.url, self.stopping, lambda: self.north_token
-                ):
+                frames = (
+                    camera_jpegs(self.url, self.stopping, lambda: self.north_token)
+                    if com_port(self.url)
+                    else wifi_jpegs(self.url, self.stopping)
+                )
+                for jpeg, token, count in frames:
                     pixels = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
                     if pixels is not None:
                         self.publish(ImageFrame(pixels, monotonic(), token, count))
